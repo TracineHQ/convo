@@ -131,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example uses `--format json`.
 - `LICENSE` is the official Apache 2.0 text again. Sections 6 and 9 had been
   reworded.
+- `convo inspect --full` works on a session with more messages than SQLite
+  binds in one statement (32,766 by default). It failed with "too many
+  SQL variables"; tool calls are now fetched in chunks of 500 messages.
 
 ### Removed
 

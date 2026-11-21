@@ -26,6 +26,8 @@ _MORE_MARKER = "... (and more)"
 
 _RESOLVE_LIMIT: int = 5
 _DEFAULT_MESSAGE_CAP: int = 50
+# Stay under SQLite's bound-parameter limit (999 on older builds).
+_TOOL_CALL_ID_CHUNK: int = 500
 
 # Base SQL fragments — kept as plain string constants so S608 does not fire on
 # the dynamic callers that append a LIMIT clause or IN-list placeholders.
@@ -274,9 +276,12 @@ def _fetch_messages(
 
     # Only fetch tool_calls for the messages we actually loaded.
     loaded_ids = [str(m["id"]) for m in msg_rows]
-    _ph = ",".join("?" * len(loaded_ids))
-    _tc_q = _TC_SELECT_BASE + _ph + ") ORDER BY message_id, seq"
-    tc_rows = conn.execute(_tc_q, loaded_ids).fetchall()
+    tc_rows: list[sqlite3.Row] = []
+    for start in range(0, len(loaded_ids), _TOOL_CALL_ID_CHUNK):
+        chunk = loaded_ids[start : start + _TOOL_CALL_ID_CHUNK]
+        _ph = ",".join("?" * len(chunk))
+        _tc_q = _TC_SELECT_BASE + _ph + ") ORDER BY message_id, seq"
+        tc_rows.extend(conn.execute(_tc_q, chunk).fetchall())
 
     by_message: dict[str, list[ToolCallView]] = {}
     for tc in tc_rows:

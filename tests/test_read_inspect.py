@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
 
+from convo.cli import main
+from convo.read._db_access import open_ro
 from convo.read.inspect import (
+    _TOOL_CALL_ID_CHUNK,
     MessageView,
     SessionView,
     ToolCallView,
@@ -16,6 +21,8 @@ from convo.read.inspect import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from convo.db import Database
 
 
@@ -110,6 +117,105 @@ def test_inspect_session_returns_full_view(db: Database) -> None:
     assert m2.tool_calls[0].input_json == '{"command": "ls /tmp"}'
     assert m2.tool_calls[1].name == "Read"
     assert m2.tool_calls[1].id == "tc2"
+
+
+@pytest.fixture
+def low_bind_limit(monkeypatch: pytest.MonkeyPatch) -> int:
+    """Cap inspect's read connection at 999 binds, SQLite's limit before 3.32.
+
+    The host's limit depends on how its SQLite was built (32,766 by default,
+    far more in some builds), so a fixed cap keeps the seeded session small
+    and the test the same everywhere.
+    """
+    limit = 999
+
+    def _open_ro_capped(path: Path | str) -> sqlite3.Connection:
+        conn = open_ro(path)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+        return conn
+
+    monkeypatch.setattr("convo.read.inspect.open_ro", _open_ro_capped)
+    return limit
+
+
+def _seed_session_past_bind_limit(db: Database, limit: int) -> tuple[str, int]:
+    """Seed one session with `limit + 1` messages; tool calls straddle a chunk boundary."""
+    sid = _seed_session(db)
+    n = limit + 1
+    assert db.conn is not None
+    db.conn.executemany(
+        "INSERT INTO messages(id, session_id, role, seq, timestamp, content, raw_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, '{}')",
+        (
+            (
+                f"m{i:06d}",
+                sid,
+                "user" if i % 2 == 0 else "assistant",
+                i,
+                "2026-04-01T10:00:00Z",
+                "synthetic message",
+            )
+            for i in range(n)
+        ),
+    )
+    db.conn.executemany(
+        "INSERT INTO tool_calls(id, message_id, session_id, seq, name, input_json, started_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            ("tc-first", "m000000", sid, 0, "Read", "{}", None),
+            ("tc-boundary", f"m{_TOOL_CALL_ID_CHUNK:06d}", sid, 0, "Bash", "{}", None),
+            ("tc-last-0", f"m{n - 1:06d}", sid, 0, "Write", "{}", None),
+            ("tc-last-1", f"m{n - 1:06d}", sid, 1, "Edit", "{}", None),
+        ),
+    )
+    db.conn.commit()
+    return sid, n
+
+
+def test_inspect_session_full_loads_more_messages_than_sqlite_binds(
+    db: Database,
+    low_bind_limit: int,
+) -> None:
+    """Avoid 'too many SQL variables' when --full loads a large session."""
+    sid, n = _seed_session_past_bind_limit(db, low_bind_limit)
+
+    view = inspect_session(db, sid, full=True)
+
+    assert len(view.messages) == n
+    assert view.total_messages == n
+    assert view.truncated is False
+    assert [(tc.id, tc.name) for tc in view.messages[0].tool_calls] == [("tc-first", "Read")]
+    assert [(tc.id, tc.name) for tc in view.messages[_TOOL_CALL_ID_CHUNK].tool_calls] == [
+        ("tc-boundary", "Bash"),
+    ]
+    assert [(tc.id, tc.name) for tc in view.messages[-1].tool_calls] == [
+        ("tc-last-0", "Write"),
+        ("tc-last-1", "Edit"),
+    ]
+    assert view.messages[1].tool_calls == ()
+
+
+def test_inspect_cli_full_json_loads_more_messages_than_sqlite_binds(
+    db: Database,
+    db_path: Path,
+    low_bind_limit: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`convo inspect <id> --json --full`, the command that hit 'too many SQL variables'."""
+    sid, n = _seed_session_past_bind_limit(db, low_bind_limit)
+    monkeypatch.setenv("CONVO_DB", str(db_path))
+
+    rc = main(["inspect", sid, "--json", "--full"])
+
+    assert rc == 0
+    block = json.loads(capsys.readouterr().out)["inspect"]
+    assert block["truncated"] is False
+    assert block["total_messages"] == n
+    assert len(block["messages"]) == n
+    messages = block["messages"]
+    assert [tc["id"] for tc in messages[_TOOL_CALL_ID_CHUNK]["tool_calls"]] == ["tc-boundary"]
+    assert [tc["id"] for tc in messages[-1]["tool_calls"]] == ["tc-last-0", "tc-last-1"]
 
 
 def test_inspect_session_empty_session(db: Database) -> None:

@@ -27,6 +27,6 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      pip:
+      python:
         patterns:
           - "*"

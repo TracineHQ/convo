@@ -53,6 +53,11 @@ Issues = "https://github.com/TracineHQ/convo/issues"
 [project.scripts]
 convo = "convo.cli:main"
 
+[tool.uv]
+# Skip releases younger than 7 days, a supply-chain cooldown. CONTRIBUTING.md
+# says how to exempt a fresh security fix.
+exclude-newer = "7 days"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/convo"]
 

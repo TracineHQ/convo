@@ -9,11 +9,13 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns:
           - "*"
-  - package-ecosystem: "pip"
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -22,7 +24,9 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
+    cooldown:
+      default-days: 7
     groups:
-      pip:
+      python:
         patterns:
           - "*"

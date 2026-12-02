@@ -6,8 +6,8 @@ conversation.
 
 ## Development setup
 
-Requirements: Python 3.12 or newer, [uv](https://docs.astral.sh/uv/),
-and [just](https://github.com/casey/just) (optional but recommended).
+Requirements: Python 3.12 or newer, [uv](https://docs.astral.sh/uv/)
+0.11.8 or newer, and [just](https://github.com/casey/just) (optional but recommended).
 
 ```bash
 git clone https://github.com/TracineHQ/convo
@@ -15,6 +15,23 @@ cd convo
 uv sync --extra dev
 uv run pre-commit install
 ```
+
+Dependencies wait out a 7-day cooldown. `exclude-newer = "7 days"` under
+`[tool.uv]` in `pyproject.toml` makes uv skip any release younger than a
+week, and Dependabot's version updates wait the same 7 days. `required-version`
+stops older uv, with two gaps: uv before 0.9.17 cannot parse `"7 days"`,
+and uv before 0.9.25 cannot parse the `false` exemption below. Either one
+skips the whole `[tool.uv]` table, `required-version` included, and
+re-locks without the cooldown. To take a security fix sooner, add this
+line under `[tool.uv]`:
+
+```toml
+exclude-newer-package = { somepkg = false }
+```
+
+Then run `uv lock --upgrade-package somepkg`. Remove the line and run
+`uv lock` once that release is 7 days old. See uv's
+[resolution docs](https://docs.astral.sh/uv/concepts/resolution/#reproducible-resolutions).
 
 ## Pre-flight checks
 

@@ -19,9 +19,11 @@ uv run pre-commit install
 Dependencies wait out a 7-day cooldown. `exclude-newer = "7 days"` under
 `[tool.uv]` in `pyproject.toml` makes uv skip any release younger than a
 week, and Dependabot's version updates wait the same 7 days. `required-version`
-stops older uv, except uv before 0.9.17, which ignores the setting and
-re-locks without it. To take a security fix sooner, add this line under
-`[tool.uv]`:
+stops older uv, with two gaps: uv before 0.9.17 cannot parse `"7 days"`,
+and uv before 0.9.25 cannot parse the `false` exemption below. Either one
+skips the whole `[tool.uv]` table, `required-version` included, and
+re-locks without the cooldown. To take a security fix sooner, add this
+line under `[tool.uv]`:
 
 ```toml
 exclude-newer-package = { somepkg = false }

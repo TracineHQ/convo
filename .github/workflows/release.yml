@@ -12,6 +12,8 @@ on:
 permissions:
   contents: read
 
+# Every setup-uv step installs a checksum-verified uv; see ci.yml.
+
 concurrency:
   # Scope to the tag ref so two tag pushes can't race, but never cancel a
   # release mid-publish — a half-published artifact on PyPI is unrecoverable.
@@ -55,6 +57,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           # Cache disabled in the release workflow to avoid cache-poisoning
           # writes from a tag-triggered run; CI populates the cache on every
           # push to main, which is enough.
@@ -222,6 +226,8 @@ jobs:
           "
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: false
       - name: Run full pytest suite against the TestPyPI-installed package
         shell: bash

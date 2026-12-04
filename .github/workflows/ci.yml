@@ -9,6 +9,12 @@ on:
 # Default to no permissions; jobs opt in to what they need.
 permissions: {}
 
+# Every setup-uv step installs the newest uv whose checksum its setup-uv release
+# bundles (latest-known) and verifies it (require-checksums). A uv release is
+# always older than the setup-uv release that bundles it, and Dependabot waits
+# 7 days before bumping setup-uv, so CI never takes a uv younger than
+# pyproject's 7-day wait.
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -25,6 +31,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
@@ -54,6 +62,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
@@ -72,6 +82,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
@@ -95,6 +107,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python }}
@@ -114,6 +128,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Build wheel and sdist
@@ -155,6 +171,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python }}
@@ -205,8 +223,7 @@ jobs:
         # cmd is required: this step exercises the bin/convo.cmd wrapper
         # which exists for native Windows cmd.exe / PowerShell users.
         # Switching to pwsh/bash would defeat the purpose of the test.
-        # The `misfeature` finding is silenced in .github/zizmor.yml.
-        shell: cmd
+        shell: cmd  # zizmor: ignore[misfeature]
         run: |
           set PYTHONPATH=src
           call bin\convo.cmd --help
@@ -222,6 +239,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
@@ -240,6 +259,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Run bandit
@@ -256,6 +277,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Export requirements

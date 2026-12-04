@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           # Cache disabled in the release workflow to avoid cache-poisoning
           # writes from a tag-triggered run; CI populates the cache on every
@@ -220,7 +220,7 @@ jobs:
           assert convo.__version__ == m.version('tracine-convo')
           print('OK', convo.__version__)
           "
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: false
       - name: Run full pytest suite against the TestPyPI-installed package
@@ -370,7 +370,7 @@ jobs:
         id: app-token
         if: ${{ needs.detect-prerelease.outputs.is_prerelease == 'false' && vars.PLUGINS_DISPATCH_CLIENT_ID != '' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
           client-id: ${{ vars.PLUGINS_DISPATCH_CLIENT_ID }}
           private-key: ${{ secrets.PLUGINS_DISPATCH_APP_PRIVATE_KEY }}

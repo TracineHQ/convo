@@ -21,7 +21,7 @@ repos:
         args: [--fix=lf]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.12
+    rev: v0.17.6
     hooks:
       # Whole-tree, every commit. Even when no Python files are staged, latent
       # drift in untouched files (a deleted helper that another file still

@@ -120,6 +120,9 @@ ignore = [
     "TD002", "TD003", "FIX002",
     # `typing.Self` rules conflict with explicit annotations we prefer.
     "PYI034",
+    # Per-file license headers, as guard carries, are deferred until the copyright
+    # holder is settled; the root LICENSE covers every file until then.
+    "CPY001",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -131,8 +134,9 @@ ignore = [
     "PLR2004",
     # Allow private member access in tests.
     "SLF001",
-    # Test seed helpers commonly take many keyword args.
-    "PLR0913",
+    # Test seed helpers commonly take many keyword args, and pytest binds fixtures
+    # and parametrize values by name: a test's argument count is not an API.
+    "PLR0913", "PLR0917",
     # /tmp paths in tests are data fixtures, not real filesystem targets.
     "S108",
 ]

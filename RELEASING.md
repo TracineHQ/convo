@@ -66,13 +66,25 @@ The manual checklist below is the operator-local fallback.
       ```
 
 - [ ] The release workflow (`.github/workflows/release.yml`) fires automatically
-      on tag push matching `v*`. It builds the sdist + wheel, runs Trusted
-      Publisher (OIDC) upload to PyPI, and drafts a GitHub Release with the
-      artifacts attached and CHANGELOG notes for `X.Y.Z` populated as the body.
+      on a pushed `vX.Y.Z` tag. `tested-on-main` checks that the tagged commit
+      is on `main` and that `CI` has a successful push run on it; nothing
+      publishes until it passes. The workflow builds the sdist + wheel, uploads
+      them to TestPyPI and smoke-tests that install (one cell on macOS), runs
+      Trusted Publisher (OIDC) upload to PyPI, and creates a GitHub Release
+      with the artifacts attached and CHANGELOG notes for `X.Y.Z` populated as
+      the body.
+- [ ] A pull request that changes `release.yml`, `pyproject.toml` or `uv.lock`
+      also runs the workflow: `detect-prerelease` and `build` run, and every
+      publish and release job is skipped. Tag only after that run was green on
+      a pull request, such as the version-bump PR.
 
 ## 3. Post-tag verification
 
 - [ ] Open the run under the **Release** workflow in GitHub Actions.
+- [ ] If `tested-on-main` fails because `CI` on the tagged commit has not
+      finished, wait for that push run to pass, then run
+      `gh run rerun RUN_ID --failed -R TracineHQ/convo`. If the tag is not on
+      `main`, nothing was published: tag a commit on `main` instead.
 - [ ] If the macOS smoke cell is cancelled with 0 steps (runner starvation), run
       `gh run rerun RUN_ID --failed -R TracineHQ/convo`. It re-queues only that
       cell, then `publish-to-pypi` and `github-release`. Never use Re-run all

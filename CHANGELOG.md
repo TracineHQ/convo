@@ -93,6 +93,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI runs macOS once per push to main, in its own workflow, instead of on every
   pull request. A starved macOS runner no longer holds up a merge. Windows
   stays on pull requests, and the release smoke keeps one macOS cell.
+- The release workflow runs on pull requests that change it, `pyproject.toml`
+  or `uv.lock`, building and smoke-testing the wheel with every publish job
+  skipped. On a tag it publishes only when the tagged commit is on `main` and
+  CI passed on it.
 
 ### Fixed
 

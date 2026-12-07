@@ -8,9 +8,17 @@ on:
       # job below. Rejects malformed tags like `v1`, `vlatest`, `vfoo` at the
       # trigger level before any runner is provisioned.
       - 'v[0-9]*.[0-9]*.[0-9]*'
+  # A pull request that touches the release path runs detect-prerelease and
+  # build only. Every job that publishes or releases is gated on
+  # `github.ref_type == 'tag'`, and nothing publishes until tested-on-main
+  # finds the tagged commit on main with a green ci.yml push run.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - pyproject.toml
+      - uv.lock
 
-permissions:
-  contents: read
+permissions: {}
 
 # Every setup-uv step installs a checksum-verified uv; see ci.yml.
 
@@ -21,6 +29,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tested-on-main:
+    # macOS is not checked here: testpypi-smoke keeps a live macOS cell.
+    name: Tagged commit is on main and CI passed
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read  # list ci.yml runs for the tagged commit
+      contents: read
+    steps:
+      - name: Tagged commit is on main and ci.yml passed on it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status) || {
+            echo "::error::cannot compare $GITHUB_SHA with main"
+            exit 1
+          }
+          if [ "$state" != identical ] && [ "$state" != behind ]; then
+            echo "::error::$GITHUB_REF_NAME is on $GITHUB_SHA, which is not on main ($state): tag a commit on main"
+            exit 1
+          fi
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=1" --jq .total_count) || {
+            echo "::error::cannot read ci.yml runs for $GITHUB_SHA"
+            exit 1
+          }
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::ci.yml has no successful push run for $GITHUB_SHA: wait for (or rerun) the ci.yml push run on this commit, then re-run this job with --failed"
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on main and ci.yml passed on it"
+
   detect-prerelease:
     # Single source of truth for "is this tag a prerelease". Without this gate,
     # `publish-to-pypi` would run unconditionally — pushing every rc / alpha /
@@ -66,6 +105,8 @@ jobs:
       - name: Pin Python version
         run: uv python pin 3.12
       - name: Verify tag matches pyproject.toml version
+        # A pull request run has no tag to check.
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           set -eu
@@ -120,7 +161,10 @@ jobs:
 
   testpypi-publish:
     name: Publish to TestPyPI
-    needs: build
+    # tested-on-main first, so a tag off main never takes this version's
+    # TestPyPI filename.
+    needs: [tested-on-main, build]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment:
       name: TestPyPi
@@ -147,6 +191,7 @@ jobs:
   testpypi-smoke:
     name: Smoke-test TestPyPI install (${{ matrix.python }} on ${{ matrix.os }})
     needs: testpypi-publish
+    if: github.ref_type == 'tag'
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -157,6 +202,8 @@ jobs:
           - python: '3.13'
             os: macos-latest
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -260,8 +307,8 @@ jobs:
 
   publish-to-pypi:
     name: Publish to PyPI (production)
-    needs: [testpypi-smoke, detect-prerelease]
-    if: needs.detect-prerelease.outputs.is_prerelease == 'false'
+    needs: [tested-on-main, testpypi-smoke, detect-prerelease]
+    if: github.ref_type == 'tag' && needs.detect-prerelease.outputs.is_prerelease == 'false'
     runs-on: ubuntu-latest
     # Required for PyPI Trusted Publisher: the GitHub environment binds the
     # OIDC subject claim. The user configures this environment in the repo
@@ -287,14 +334,17 @@ jobs:
 
   github-release:
     name: Draft GitHub Release with notes and assets
-    needs: [publish-to-pypi, testpypi-smoke, detect-prerelease]
+    needs: [tested-on-main, publish-to-pypi, testpypi-smoke, detect-prerelease]
     # Run for both stable and prerelease tags. For prerelease tags
     # `publish-to-pypi` is skipped (gated by detect-prerelease), so accept
     # `success` OR `skipped` on that dependency. testpypi-smoke must
     # always have succeeded — that's the gate that proves the artifacts
-    # are sane.
+    # are sane. always() ignores a failed need, so tested-on-main is checked
+    # here directly too.
     if: |
       always() &&
+      github.ref_type == 'tag' &&
+      needs.tested-on-main.result == 'success' &&
       needs.testpypi-smoke.result == 'success' &&
       (needs.publish-to-pypi.result == 'success' || needs.publish-to-pypi.result == 'skipped')
     runs-on: ubuntu-latest

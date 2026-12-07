@@ -142,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "(none)". The JSON key `top_by_median_duration` stays, always `[]`, until the
   next envelope `schema_version` bump.
 
+### Documented
+
+- `SECURITY.md` says only the latest release gets security fixes. It named the
+  stale 0.1.x line.
+
 ## [2.1.1] - 2026-10-16
 
 ### Added

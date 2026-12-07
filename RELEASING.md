@@ -16,10 +16,8 @@ a PR with the file edits below; merge that PR and skip to section 2.
 The manual checklist below is the operator-local fallback.
 
 - [ ] `main` is green: latest `CI`, `CodeQL`, and `Scorecard` workflow runs all
-      passing on the commit you intend to tag. That includes `macOS`
-      (`gh run list -R TracineHQ/convo -w macos.yml -c SHA --json conclusion -q '.[0].conclusion'`
-      prints `success`; if it is empty or `cancelled`, run
-      `gh workflow run macos.yml -R TracineHQ/convo --ref main` and wait).
+      passing on the commit you intend to tag. The `macOS` check has its own
+      item in section 2.
 - [ ] Working tree clean: `git status` shows nothing to commit.
 - [ ] `CHANGELOG.md` has a real `## [X.Y.Z] - YYYY-MM-DD` heading directly above
       `## [Unreleased]`. The entry covers user-facing notes under the relevant
@@ -42,6 +40,12 @@ The manual checklist below is the operator-local fallback.
       ```
 
 ## 2. Tag and push
+
+- [ ] Either path: `macOS` passed on the commit you tag.
+      `gh run list -R TracineHQ/convo -w macos.yml -c SHA --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"'`
+      prints `completed success`. If it is `queued` or `in_progress`, wait.
+      If there is no run, or it is `cancelled`, run
+      `gh workflow run macos.yml -R TracineHQ/convo --ref main` and wait.
 
 - [ ] Create the tag (signed if your git config has GPG/SSH signing set up):
 

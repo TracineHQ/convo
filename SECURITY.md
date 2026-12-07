@@ -2,13 +2,12 @@
 
 ## Supported versions
 
-The latest minor release receives security fixes. The v0.1.x line is the
-current supported series.
+Only the latest released version receives security updates.
 
 | Version | Supported |
 |---|---|
-| 0.1.x | yes |
-| < 0.1 | no |
+| Latest release | Yes |
+| Older releases | No |
 
 ## Reporting a vulnerability
 

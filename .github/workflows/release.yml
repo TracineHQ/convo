@@ -55,7 +55,7 @@ jobs:
             exit 1
           }
           if [ "$passed" -eq 0 ]; then
-            echo "::error::ci.yml has no successful push run for $GITHUB_SHA: wait for CI on main to pass, then re-run this job with --failed"
+            echo "::error::ci.yml has no successful push run for $GITHUB_SHA: wait for (or rerun) the ci.yml push run on this commit, then re-run this job with --failed"
             exit 1
           fi
           echo "$GITHUB_SHA is on main and ci.yml passed on it"

@@ -82,8 +82,10 @@ The manual checklist below is the operator-local fallback.
 
 - [ ] Open the run under the **Release** workflow in GitHub Actions.
 - [ ] If `tested-on-main` fails because `CI` on the tagged commit has not
-      finished, wait for that push run to pass, then run
-      `gh run rerun RUN_ID --failed -R TracineHQ/convo`. If the tag is not on
+      finished, wait for that push run to pass. If that CI run was cancelled because a
+      later push to main replaced it, run `gh run rerun CI_RUN_ID -R TracineHQ/convo`
+      and wait for it to pass. Then run
+      `gh run rerun RUN_ID --failed -R TracineHQ/convo` on the release run. If the tag is not on
       `main`, nothing was published: tag a commit on `main` instead.
 - [ ] If the macOS smoke cell is cancelled with 0 steps (runner starvation), run
       `gh run rerun RUN_ID --failed -R TracineHQ/convo`. It re-queues only that

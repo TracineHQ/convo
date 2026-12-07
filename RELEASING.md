@@ -41,10 +41,14 @@ The manual checklist below is the operator-local fallback.
 
 ## 2. Tag and push
 
-- [ ] Either path: `macOS` passed on the commit you tag.
-      `gh run list -R TracineHQ/convo -w macos.yml -c SHA --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"'`
-      prints `completed success`. If it is `queued` or `in_progress`, wait.
-      If there is no run, or it is `cancelled`, run
+- [ ] Either path: `macOS` passed on the commit you tag. With SHA the full
+      hash (`git rev-parse HEAD`),
+      `gh run list -R TracineHQ/convo -w macos.yml -c SHA --json databaseId,status,conclusion -q '.[0] | "\(.databaseId) \(.status) \(.conclusion)"'`
+      prints `RUN_ID completed success`. If it is `queued` or `in_progress`,
+      wait. If it is `cancelled`, or `failure` with a job that ran 0 steps
+      (no runner), run `gh run rerun RUN_ID -R TracineHQ/convo` and wait; a
+      rerun keeps the same commit. If it prints `null null null`, there is no
+      run: when SHA is main's head, run
       `gh workflow run macos.yml -R TracineHQ/convo --ref main` and wait.
 
 - [ ] Create the tag (signed if your git config has GPG/SSH signing set up):

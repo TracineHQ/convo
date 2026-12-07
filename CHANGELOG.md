@@ -90,6 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`stats tools`, `convo tools`, and those lines of `summary` and `diff`).
   `stats hooks` reads the guard log, not sessions, so the flag does nothing
   there. `convo info` `row_counts` stay the raw table counts.
+- CI runs macOS once per push to main, in its own workflow, instead of on every
+  pull request. A starved macOS runner no longer holds up a merge. Windows
+  stays on pull requests, and the release smoke keeps one macOS cell.
 
 ### Fixed
 

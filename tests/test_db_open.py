@@ -239,6 +239,23 @@ def test_a_db_with_its_schema_opens_when_its_init_lock_cant_be_taken(db_path: Pa
         lock.chmod(0o600)
 
 
+@_POSIX_NOT_ROOT
+def test_a_db_file_without_a_schema_is_refused_when_its_init_lock_cant_be_taken(
+    db_path: Path,
+) -> None:
+    # A file with no schema yet (a crash after pre-create) is still a new DB:
+    # building its schema without the lock would race other openers.
+    db_path.touch(mode=0o600)
+    lock = _unopenable_init_lock(db_path)
+    try:
+        with pytest.raises(RuntimeError, match="to create the schema of a new DB"):
+            Database(db_path, migrate=False).open()
+    finally:
+        lock.chmod(0o600)
+    with Database(db_path, migrate=False) as db:
+        assert db.schema_version() == SCHEMA_VERSION
+
+
 # --- open errors name the actual problem --------------------------------------
 
 

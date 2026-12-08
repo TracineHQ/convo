@@ -10,11 +10,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from convo.db import Database
-
+from convo.db import Database
 
 _NOW = "2026-04-29T00:00:00Z"
 
@@ -164,6 +161,22 @@ def seed_full_chain(
     tcid = seed_tool_call(db, mid, sid, name=tool_name, input_json=tool_input_json)
     seed_tool_result(db, tcid, output_text=tool_output_text)
     return sfid, sid, mid, tcid
+
+
+# A first user message that sets the window title, rings the bell and clears
+# the screen if printed raw.
+ESC_COMMAND = "build \x1b]0;pwned\x07\x1b[2J now"
+
+
+def seed_escaped_command(path: Path, *, timestamp: str | None = None) -> None:
+    """Create a DB at `path` with one session whose first user message is ESC_COMMAND.
+
+    `timestamp` dates the message, for commands that window by it (`convo diff`).
+    """
+    with Database(path) as db:
+        sfid = seed_source_file(db, path="/data/esc.jsonl")
+        seed_session(db, sfid, project_path="/proj/X")
+        seed_message(db, "s1", mid="m1", content=ESC_COMMAND, timestamp=timestamp)
 
 
 _MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "src" / "convo" / "migrations"

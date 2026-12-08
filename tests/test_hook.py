@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -546,6 +547,15 @@ def test_plugin_hook_does_not_index_in_budget_when_the_hook_command_fails(
 @_POSIX_SHELL
 def test_plugin_hook_is_a_no_op_without_convo_on_path(tmp_path: Path) -> None:
     assert _run_plugin_hook(tmp_path, hook_rc=None) == []
+
+
+@_POSIX_SHELL
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("event", ["SessionEnd", "PreCompact"])
+def test_plugin_hook_creates_its_error_log_owner_only(tmp_path: Path, event: str) -> None:
+    _run_plugin_hook(tmp_path, hook_rc=2, event=event)
+    errors = tmp_path / ".claude" / "convo-hook-errors.log"
+    assert stat.S_IMODE(errors.stat().st_mode) == 0o600
 
 
 # --- index flags the hook relies on ------------------------------------------

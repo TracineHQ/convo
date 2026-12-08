@@ -6,7 +6,13 @@ NOTE: these tests rely on SearchHit having ``role`` and ``tool_origin`` fields
 
 from __future__ import annotations
 
-from convo.read.prose import SearchRenderConfig, render_search_hits
+from convo.read.prose import (
+    SearchRenderConfig,
+    TimelineEvent,
+    escape_control_chars,
+    render_search_hits,
+    render_timeline,
+)
 from convo.read.search import SearchHit
 
 
@@ -121,3 +127,52 @@ def test_render_fields_projection() -> None:
     assert any("ac6a97b8" in ln and "tool_call" in ln for ln in lines)
     # No section dividers in projection mode
     assert "--- hit" not in out
+
+
+def test_escape_control_chars_shows_c0_del_and_c1_as_escapes() -> None:
+    raw = "a\x1b[2Jb\x00c\x07d\x7fe\x9bf\rg"
+    assert escape_control_chars(raw) == "a\\x1b[2Jb\\x00c\\x07d\\x7fe\\x9bf\\x0dg"
+
+
+def test_escape_control_chars_keeps_tab_newline_and_printable_text() -> None:
+    text = "col1\tcol2\nnext line, café → 日本"
+    assert escape_control_chars(text) == text
+
+
+def test_render_escapes_terminal_sequences_and_keeps_the_match_brackets() -> None:
+    excerpt = "...the [kafka] \x1b]0;pwned\x07 title\x1b[2J..."
+    out = render_search_hits(
+        query="kafka",
+        hits=[_hit(excerpt=excerpt, project="/work/\x1b[31mred")],
+        total=1,
+        config=SearchRenderConfig(),
+    )
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "content: ...the [kafka] \\x1b]0;pwned\\x07 title\\x1b[2J..." in out
+    assert "project: \\x1b[31mred" in out
+
+
+def test_render_fields_projection_escapes_terminal_sequences() -> None:
+    out = render_search_hits(
+        query="kafka",
+        hits=[_hit(excerpt="[kafka]\x1b[2J")],
+        total=1,
+        config=SearchRenderConfig(fields=["session", "excerpt"]),
+    )
+    assert out == "7e0ac728\t[kafka]\\x1b[2J"
+
+
+def test_render_timeline_escapes_terminal_sequences() -> None:
+    out = render_timeline(
+        session_id="7e0ac728-6883-4ad0-912f-1e1a7f4e62ff",
+        project="/work/foo",
+        duration_seconds=60,
+        message_count=1,
+        tool_call_count=1,
+        events=[TimelineEvent(offset_seconds=0, role="user", tool="\x9b2J", preview="hi\x1b[2J")],
+    )
+    assert "\x1b" not in out
+    assert "\x9b" not in out
+    assert "hi\\x1b[2J" in out
+    assert "\\x9b2J" in out

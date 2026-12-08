@@ -81,6 +81,7 @@ from convo.read.prose import (
     PROJECTION_FIELDS,
     SearchRenderConfig,
     TimelineEvent,
+    escape_control_chars,
     render_search_hits,
     render_timeline,
 )
@@ -1830,14 +1831,19 @@ def _role_icon(role: str) -> str:
     return f"{role}:"
 
 
+def _print_escaped(line: str) -> None:
+    """Print a prose line holding transcript text, its control characters made visible."""
+    print(escape_control_chars(line))
+
+
 def _print_inspect(view: SessionView, content_chars: int, tool_chars: int) -> None:
-    print(f"session   {view.id}")
-    print(f"started   {view.started_at or '(unknown)'}")
-    print(f"ended     {view.ended_at or '(unknown)'}")
-    print(f"project   {view.project_path or '(unknown)'}")
-    print(f"model     {view.model or '(unknown)'}")
-    print(f"branch    {view.git_branch or '(unknown)'}")
-    print(f"entry     {view.entrypoint or '(unknown)'}")
+    _print_escaped(f"session   {view.id}")
+    _print_escaped(f"started   {view.started_at or '(unknown)'}")
+    _print_escaped(f"ended     {view.ended_at or '(unknown)'}")
+    _print_escaped(f"project   {view.project_path or '(unknown)'}")
+    _print_escaped(f"model     {view.model or '(unknown)'}")
+    _print_escaped(f"branch    {view.git_branch or '(unknown)'}")
+    _print_escaped(f"entry     {view.entrypoint or '(unknown)'}")
     print()
     if not view.messages:
         print("(no messages)")
@@ -1864,10 +1870,10 @@ def _print_message(idx: int, msg: MessageView, content_chars: int, tool_chars: i
     ts = msg.timestamp or "(no ts)"
     content = _truncate(msg.content, content_chars)
     content = content.replace("\n", " ").replace("\r", " ")
-    print(f"{idx}. {icon} {ts}  {content}")
+    _print_escaped(f"{idx}. {icon} {ts}  {content}")
     for tc in msg.tool_calls:
         preview = _truncate(tc.input_json.replace("\n", " "), tool_chars)
-        print(f"  → {tc.name}: {preview}")
+        _print_escaped(f"  → {tc.name}: {preview}")
 
 
 _STATS_FAMILY_FUNCS: dict[
@@ -2006,7 +2012,7 @@ def _print_stats_commands(report: CommandsReport) -> None:
     print(f"  {'count'.rjust(count_w)}  command")
     print(f"  {'-' * count_w}  {'-' * 7}")
     for c in report.top_commands:
-        print(f"  {str(c.count).rjust(count_w)}  {c.command}")
+        print(f"  {str(c.count).rjust(count_w)}  {escape_control_chars(c.command)}")
 
 
 def _print_stats_sessions(report: SessionsReport) -> None:
@@ -2214,7 +2220,7 @@ def _print_summary_commands(report: CommandsReport) -> None:
     print(f"  {'count'.rjust(count_w)}  command")
     print(f"  {'-' * count_w}  {'-' * 7}")
     for c in top:
-        print(f"  {str(c.count).rjust(count_w)}  {c.command}")
+        print(f"  {str(c.count).rjust(count_w)}  {escape_control_chars(c.command)}")
     extra = len(report.top_commands) - len(top)
     if extra > 0:
         print(f"  --- {extra} more")
@@ -2469,8 +2475,15 @@ def _print_diff_mapping(
         print("  (no data)")
         return
     items = list(deltas.items())[:_DIFF_TOP_LIMIT]
+    # Keys come from transcripts (first user messages, tool and model names), so
+    # they are escaped before the column width is measured from them.
     rows = [
-        (k, str(current.get(k, 0)), str(previous.get(k, 0)), _format_delta_int(d, color=color))
+        (
+            escape_control_chars(k),
+            str(current.get(k, 0)),
+            str(previous.get(k, 0)),
+            _format_delta_int(d, color=color),
+        )
         for k, d in items
     ]
     name_w = max(len("name"), *(len(r[0]) for r in rows))

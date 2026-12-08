@@ -31,13 +31,19 @@ if TYPE_CHECKING:
 _BOM = "﻿"
 _ERR_INVALID_JSON = "Invalid JSON on line {lineno}: {reason}"
 _ERR_NOT_OBJECT = "Line {lineno} is valid JSON but not an object"
+_ERR_LINE_TOO_LONG = "Line {lineno} is longer than {limit} bytes"
+# Longest line `parse_file` reads, newline included. Parsing and mapping a
+# line costs many times its size in memory, so a longer one is reported like
+# a malformed line instead of read whole.
+MAX_LINE_BYTES = 64 * 1024 * 1024
 
 
 class IntakeParseError(ValueError):
     """Raised when a JSONL line cannot be parsed as a record.
 
-    Carries the offending line content and (where known) its 1-based line
-    number so callers can decide whether to skip the line or abort the file.
+    Carries the offending line content (empty for a line over
+    `MAX_LINE_BYTES`) and (where known) its 1-based line number so callers
+    can decide whether to skip the line or abort the file.
     """
 
     def __init__(self, line: str, lineno: int, reason: str) -> None:
@@ -184,8 +190,9 @@ def parse_file(path: Path) -> Iterator[IntakeRecord]:
 
     Reads the file lazily in binary mode, decodes UTF-8, strips a leading BOM
     on the first line, skips blank lines, and tolerates trailing newlines. On
-    a malformed line, raises `IntakeParseError` with the 1-based line number;
-    the caller decides whether to skip or abort.
+    a malformed line, or one longer than `MAX_LINE_BYTES` (which is never
+    read past that limit), raises `IntakeParseError` with the 1-based line
+    number; the caller decides whether to skip or abort.
 
     Decode policy: strict UTF-8. A malformed byte sequence raises
     `UnicodeDecodeError` (no `errors="replace"`) — fail fast on a corrupt
@@ -194,7 +201,15 @@ def parse_file(path: Path) -> Iterator[IntakeRecord]:
     one bad file doesn't abort the whole tree run.
     """
     with path.open("rb") as fh:
-        for lineno, raw_bytes in enumerate(fh, start=1):
+        lineno = 0
+        while raw_bytes := fh.readline(MAX_LINE_BYTES + 1):
+            lineno += 1
+            if len(raw_bytes) > MAX_LINE_BYTES:
+                raise IntakeParseError(
+                    line="",
+                    lineno=lineno,
+                    reason=_ERR_LINE_TOO_LONG.format(lineno=lineno, limit=MAX_LINE_BYTES),
+                )
             text = raw_bytes.decode("utf-8")
             if lineno == 1 and text.startswith(_BOM):
                 text = text[len(_BOM) :]

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from convo.db import Database
+from convo.intake import parser
 from convo.intake.orchestrator import IndexResult, index_file
 
 if TYPE_CHECKING:
@@ -193,6 +194,27 @@ def test_corrupted_jsonl_leaves_db_unchanged(db: Database, tmp_path: Path) -> No
     assert result.inserted_rows == {}
     assert result.source_file_id is None
     assert result.skipped_reason is None
+    assert _row_counts(db) == before
+
+
+def test_line_over_the_limit_fails_the_file_like_a_malformed_line(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / f"{_SESSION_ID}.jsonl"
+    valid_user = json.dumps(_user_text_record("u-1", "hi"), sort_keys=True)
+    long_user = json.dumps(_user_text_record("u-2", "x" * 2000, parent="u-1"), sort_keys=True)
+    path.write_text(f"{valid_user}\n{long_user}\n{valid_user}\n", encoding="utf-8")
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", 1024)
+
+    before = _row_counts(db)
+    result = index_file(db, path)
+
+    assert result.error == "Line 2 is longer than 1024 bytes"
+    assert result.error_at_line == 2
+    assert result.inserted_rows == {}
+    assert result.source_file_id is None
     assert _row_counts(db) == before
 
 

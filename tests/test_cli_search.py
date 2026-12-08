@@ -505,3 +505,60 @@ def test_span_to_str_thirty_days() -> None:
 
 def test_span_to_str_one_year() -> None:
     assert _span_to_str(timedelta(days=365)) == "1y"
+
+
+_ESCAPES = "\x1b]0;pwned\x07\x1b[2J"
+
+
+def _populate_with_escapes(path: Path) -> None:
+    with Database(path) as db:
+        assert db.conn is not None
+        db.conn.execute(
+            "INSERT INTO source_files(id, path, size, mtime_ns, last_indexed_at) "
+            "VALUES (1, '/data/esc.jsonl', 0, 0, ?)",
+            (_ts(timedelta(0)),),
+        )
+        db.conn.execute(
+            "INSERT INTO sessions(id, source_file_id, project_path) VALUES ('s1', 1, '/work/esc')",
+        )
+        db.conn.execute(
+            "INSERT INTO messages(id, session_id, role, seq, timestamp, content, raw_json) "
+            "VALUES ('m1', 's1', 'user', 0, ?, ?, '{}')",
+            (_ts(timedelta(0)), f"kafka {_ESCAPES} done"),
+        )
+        db.conn.commit()
+
+
+def test_search_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["search", "kafka"]) == 0
+    out = capsys.readouterr().out
+
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "[kafka] \\x1b]0;pwned\\x07\\x1b[2J done" in out
+
+
+def test_search_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["search", "kafka", "--format", "json"]) == 0
+    out = capsys.readouterr().out
+
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    (hit,) = json.loads(out)["search"]["hits"]
+    assert hit["excerpt"] == f"[kafka] {_ESCAPES} done"
+    assert hit["indices"] == [[1, 6]]

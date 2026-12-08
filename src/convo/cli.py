@@ -81,6 +81,7 @@ from convo.read.prose import (
     PROJECTION_FIELDS,
     SearchRenderConfig,
     TimelineEvent,
+    escape_control_chars,
     render_search_hits,
     render_timeline,
 )
@@ -1830,14 +1831,19 @@ def _role_icon(role: str) -> str:
     return f"{role}:"
 
 
+def _print_escaped(line: str) -> None:
+    """Print a prose line holding transcript text, its control characters made visible."""
+    print(escape_control_chars(line))
+
+
 def _print_inspect(view: SessionView, content_chars: int, tool_chars: int) -> None:
-    print(f"session   {view.id}")
-    print(f"started   {view.started_at or '(unknown)'}")
-    print(f"ended     {view.ended_at or '(unknown)'}")
-    print(f"project   {view.project_path or '(unknown)'}")
-    print(f"model     {view.model or '(unknown)'}")
-    print(f"branch    {view.git_branch or '(unknown)'}")
-    print(f"entry     {view.entrypoint or '(unknown)'}")
+    _print_escaped(f"session   {view.id}")
+    _print_escaped(f"started   {view.started_at or '(unknown)'}")
+    _print_escaped(f"ended     {view.ended_at or '(unknown)'}")
+    _print_escaped(f"project   {view.project_path or '(unknown)'}")
+    _print_escaped(f"model     {view.model or '(unknown)'}")
+    _print_escaped(f"branch    {view.git_branch or '(unknown)'}")
+    _print_escaped(f"entry     {view.entrypoint or '(unknown)'}")
     print()
     if not view.messages:
         print("(no messages)")
@@ -1864,10 +1870,10 @@ def _print_message(idx: int, msg: MessageView, content_chars: int, tool_chars: i
     ts = msg.timestamp or "(no ts)"
     content = _truncate(msg.content, content_chars)
     content = content.replace("\n", " ").replace("\r", " ")
-    print(f"{idx}. {icon} {ts}  {content}")
+    _print_escaped(f"{idx}. {icon} {ts}  {content}")
     for tc in msg.tool_calls:
         preview = _truncate(tc.input_json.replace("\n", " "), tool_chars)
-        print(f"  → {tc.name}: {preview}")
+        _print_escaped(f"  → {tc.name}: {preview}")
 
 
 _STATS_FAMILY_FUNCS: dict[

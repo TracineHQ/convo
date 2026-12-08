@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI runs macOS once per push to main, in its own workflow, instead of on every
   pull request. A starved macOS runner no longer holds up a merge. Windows
   stays on pull requests, and the release smoke keeps one macOS cell.
+- Every release job after the build downloads the build's artifact by its ID,
+  so a later job cannot replace the files that get published.
 
 ### Fixed
 

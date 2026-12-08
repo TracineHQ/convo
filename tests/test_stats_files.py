@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from convo.analytics import stats_files
+from convo.intake.guard import index_guard_file
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from convo.db import Database
 
 
@@ -59,6 +63,30 @@ def test_stats_files_project_filter(db: Database) -> None:
     db.conn.commit()
 
     report = stats_files(db, project="/proj/A")
+    assert report.total == 1
+    assert report.total_size_bytes == 100
+    assert report.total_message_count == 5
+    assert [f.path for f in report.top_files] == ["/a.jsonl"]
+
+
+def test_stats_files_leaves_out_an_indexed_guard_log(tmp_path: Path, db: Database) -> None:
+    _insert_source_file(db, path="/a.jsonl", size=100, message_count=5)
+    log = tmp_path / "guard-decisions.jsonl"
+    record = {
+        "v": 1,
+        "schema_version": 1,
+        "mode": "enforce",
+        "timestamp": "2026-05-01T12:00:00.000000Z",
+        "hook_id": "guard.bash_command_validator",
+        "event": "PreToolUse",
+        "decision": "deny",
+        "reason": "denied",
+        "session_id": "sess-1",
+    }
+    log.write_text((json.dumps(record) + "\n") * 7, encoding="utf-8")
+    assert index_guard_file(db, log).inserted_rows.get("guard_decisions") == 7
+
+    report = stats_files(db)
     assert report.total == 1
     assert report.total_size_bytes == 100
     assert report.total_message_count == 5

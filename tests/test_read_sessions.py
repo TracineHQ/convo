@@ -6,14 +6,14 @@ import json
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from convo.cli import main
 from convo.db import Database
 from tests._seed import ESC_PROJECT, seed_escaped_command, seed_session, seed_source_file
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def test_sessions_lists_items(seeded_db_path: str) -> None:
@@ -112,3 +112,39 @@ def test_sessions_json_keeps_terminal_escapes_raw(
     items = json.loads(out)["sessions"]["items"]
     assert {i["id"] for i in items} == {"s1", _ESC_SID}
     assert {i["project_path"] for i in items} == {ESC_PROJECT}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["--limit", "-1"],
+        ["--limit", "0"],
+        ["--limit", "abc"],
+        ["--since", "bogus"],
+        ["--since", "999999y"],
+    ],
+    ids=" ".join,
+)
+def test_sessions_rejects_since_and_limit_like_search(
+    tmp_path: Path,
+    bad: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db = str(tmp_path / "convo.db")
+    errors: dict[str, tuple[object, str]] = {}
+    for cmd in (["search", "kafka"], ["sessions"]):
+        with pytest.raises(SystemExit) as excinfo:
+            main(["--db", db, *cmd, *bad])
+        last_line = capsys.readouterr().err.strip().splitlines()[-1]
+        # Drop the `convo <command>: error: ` prefix argparse adds.
+        errors[cmd[0]] = (excinfo.value.code, last_line.split(": error: ", 1)[1])
+    assert errors["sessions"] == errors["search"]
+    assert errors["sessions"][0] == 2
+
+
+def test_sessions_since_takes_an_iso_date(
+    seeded_db_path: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--db", seeded_db_path, "sessions", "--since", "2000-01-01", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["sessions"]["items"]

@@ -667,6 +667,11 @@ def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> It
     connection folds in whatever it leaves. A run that stops on an error,
     such as a full disk, skips that checkpoint, so its own write can't
     replace the error the run stopped on.
+
+    The checkpoint is the write that grows the DB file, so on a nearly full
+    disk it can fail after every transcript was indexed. Like SQLite's own
+    autocheckpoint, it then gives up quietly: every commit is already in the
+    WAL, and a later checkpoint or the last close folds it in.
     """
     if not enabled:
         yield
@@ -678,7 +683,11 @@ def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> It
     finally:
         conn.execute(f"PRAGMA wal_autocheckpoint = {previous}")
     if acc.indexed:
-        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        except sqlite3.DatabaseError as exc:
+            if not _is_storage_error(exc):
+                raise
 
 
 def index_tree(  # noqa: PLR0913

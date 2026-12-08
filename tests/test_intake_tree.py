@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import sqlite3
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import pytest
 
@@ -510,6 +511,26 @@ def test_a_finished_run_checkpoints_once_at_the_end() -> None:
     with orchestrator._fewer_checkpoints(conn, acc, enabled=True):
         pass
     assert conn.sql[-2:] == ["PRAGMA wal_autocheckpoint = 1000", "PRAGMA wal_checkpoint(PASSIVE)"]
+
+
+class _FullDiskConn(_RecordingConn):
+    """A connection whose checkpoint fails the way a full disk makes it fail."""
+
+    @override
+    def execute(self, sql: str) -> _RecordingConn:
+        if "wal_checkpoint(" in sql:
+            exc = sqlite3.OperationalError("database or disk is full")
+            exc.sqlite_errorcode = sqlite3.SQLITE_FULL
+            raise exc
+        return super().execute(sql)
+
+
+def test_a_finished_run_shrugs_off_an_end_checkpoint_the_disk_has_no_room_for() -> None:
+    conn = _FullDiskConn()
+    acc = orchestrator._TreeAccumulator(indexed=1)
+    with orchestrator._fewer_checkpoints(conn, acc, enabled=True):
+        pass
+    assert conn.sql[-1] == "PRAGMA wal_autocheckpoint = 1000"
 
 
 def test_a_run_that_stops_on_an_error_skips_the_end_checkpoint() -> None:

@@ -10,7 +10,7 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import seed_message, seed_source_file
+from tests._seed import ESC_COMMAND, seed_escaped_command, seed_message, seed_source_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -248,21 +248,6 @@ def test_stats_resolves_project_fuzzy(seeded_db_path: str) -> None:
     assert "stats" in data
 
 
-_ESC_COMMAND = "build \x1b]0;pwned\x07\x1b[2J now"
-
-
-def _populate_with_escapes(path: Path) -> None:
-    with Database(path) as db:
-        sfid = seed_source_file(db, path="/data/esc.jsonl")
-        assert db.conn is not None
-        db.conn.execute(
-            "INSERT INTO sessions(id, source_file_id, project_path) VALUES ('s1', ?, '/proj/X')",
-            (sfid,),
-        )
-        db.conn.commit()
-        seed_message(db, "s1", mid="m1", content=_ESC_COMMAND)
-
-
 def test_stats_commands_prose_shows_terminal_escapes_as_text(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -270,7 +255,7 @@ def test_stats_commands_prose_shows_terminal_escapes_as_text(
 ) -> None:
     live = tmp_path / "convo.db"
     monkeypatch.setenv("CONVO_DB", str(live))
-    _populate_with_escapes(live)
+    seed_escaped_command(live)
 
     assert main(["stats", "commands"]) == 0
     out = capsys.readouterr().out
@@ -286,10 +271,10 @@ def test_stats_commands_json_keeps_terminal_escapes_raw(
 ) -> None:
     live = tmp_path / "convo.db"
     monkeypatch.setenv("CONVO_DB", str(live))
-    _populate_with_escapes(live)
+    seed_escaped_command(live)
 
     assert main(["stats", "commands", "--json"]) == 0
     out = capsys.readouterr().out
     assert "\x1b" not in out  # json.dumps escapes it as \u001b
     body = json.loads(out)["stats"]
-    assert body["top_commands"] == [{"command": _ESC_COMMAND, "count": 1}]
+    assert body["top_commands"] == [{"command": ESC_COMMAND, "count": 1}]

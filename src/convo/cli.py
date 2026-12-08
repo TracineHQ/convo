@@ -2475,8 +2475,15 @@ def _print_diff_mapping(
         print("  (no data)")
         return
     items = list(deltas.items())[:_DIFF_TOP_LIMIT]
+    # Keys come from transcripts (first user messages, tool and model names), so
+    # they are escaped before the column width is measured from them.
     rows = [
-        (k, str(current.get(k, 0)), str(previous.get(k, 0)), _format_delta_int(d, color=color))
+        (
+            escape_control_chars(k),
+            str(current.get(k, 0)),
+            str(previous.get(k, 0)),
+            _format_delta_int(d, color=color),
+        )
         for k, d in items
     ]
     name_w = max(len("name"), *(len(r[0]) for r in rows))

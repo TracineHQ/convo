@@ -285,3 +285,46 @@ def test_needs_the_entrypoint_schema(db_path: Path, capsys: pytest.CaptureFixtur
     assert "convo migrate" in message
     with Database(db_path, migrate=False) as db:
         assert db.schema_version() == 6
+
+
+# A session id is its transcript's file name, and the project and entrypoint
+# come from the transcript, so each can carry escapes.
+_ESC_SID = "e\x1b[2Js"
+_ESC_PROJECT = "/work/\x1b[8m/esc"
+_ESC_ENTRYPOINT = "cli\x1b]0;pwned\x07"
+
+
+@pytest.fixture
+def escaped_db(db_path: Path, tmp_path: Path) -> Path:
+    with Database(db_path) as db:
+        assert db.conn is not None
+        _Corpus(db.conn, tmp_path).add(
+            _ESC_SID, "hello", project=_ESC_PROJECT, transcript=_ESC_ENTRYPOINT
+        )
+        db.conn.commit()
+    return db_path
+
+
+def test_dry_run_prose_shows_terminal_escapes_as_text(
+    escaped_db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--db", str(escaped_db), "tag-sdk", "--project", "esc", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "convo tag-sdk (project=/work/\\x1b[8m/esc, dry run)" in out
+    assert "(cli\\x1b]0;pwned\\x07 1)" in out
+    assert "  sample: e\\x1b[2Js\n" in out
+
+
+def test_dry_run_json_keeps_terminal_escapes_raw(
+    escaped_db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = _tag(escaped_db, capsys, "--project", "esc", "--dry-run")
+    assert body["project"] == _ESC_PROJECT
+    assert body["from_files"] == {
+        "checked": 1,
+        "count": 1,
+        "by_entrypoint": {_ESC_ENTRYPOINT: 1},
+        "sample_ids": [_ESC_SID],
+    }

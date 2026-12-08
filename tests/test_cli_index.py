@@ -380,3 +380,39 @@ def test_index_guard_no_path_no_log_returns_0(
     assert rc == 0
     err = capsys.readouterr().err
     assert "no guard JSONL log found" in err
+
+
+@pytest.mark.usefixtures("live_db")
+def test_index_progress_lines_show_terminal_escapes_in_paths_as_text(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "projects"
+    sid = "33333333-3333-3333-3333-333333333333"
+    _write_jsonl(root / "proj\x1b[2J" / f"{sid}.jsonl", [_user_record("u1", sid, "hi")])
+
+    assert main(["index", "--projects-dir", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert f"1/1 proj\\x1b[2J/{sid}.jsonl: indexed 1 messages" in out
+
+
+@pytest.mark.usefixtures("live_db")
+def test_index_guard_shows_terminal_escapes_in_redirected_path_as_text(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # guard's log can be a pointer naming the real log, so the printed path
+    # is read from a file rather than typed.
+    target = tmp_path / "guard\x1b[2J.jsonl"
+    target.touch()
+    pointer = tmp_path / "decisions.jsonl"
+    pointer.write_text(json.dumps({"redirect": str(target)}) + "\n", encoding="utf-8")
+
+    assert main(["index-guard", "--path", str(pointer)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert f"{tmp_path}/guard\\x1b[2J.jsonl  (" in out
+
+    assert main(["index-guard", "--path", str(pointer), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["guard"]["path"] == str(target)

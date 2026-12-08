@@ -154,6 +154,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\x1b`), so the transcript text they print can't send escape sequences to
   the terminal. Tab and newline are kept, search hits keep their `[match]`
   brackets, and JSON output is unchanged.
+- The rest of the prose output escapes control characters from transcripts
+  and file names the same way: `convo stats` tools, files, model and hooks,
+  the `convo summary` header and its tools, files and model sections, the
+  `convo diff` header, `convo projects`, `convo tools`, `convo sessions`, the
+  top projects in `convo info`, `convo tag-sdk`, the `convo index` and
+  `convo index-guard` file lines, and error messages such as an ambiguous
+  `--project`. JSON output is unchanged.
 - A snapshot is written in a private (`0700`) temporary directory beside its
   destination, made `0600`, then hard-linked into place (moved, on a
   filesystem without hard links), instead of written at its final path at the

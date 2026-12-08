@@ -208,6 +208,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
   message. Before, `--limit -1` listed every session, `--limit 0` listed none,
   and a bad `--since` exited 1.
+- `convo inspect --full` works on a session with more messages than SQLite
+  binds in one statement (32,766 by default). It failed with "too many
+  SQL variables"; tool calls are now fetched in chunks of 500 messages.
 
 ### Removed
 

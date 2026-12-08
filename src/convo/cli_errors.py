@@ -97,10 +97,13 @@ def json_requested(argv: Sequence[str]) -> bool:
         if arg == "--":
             break
         name, sep, value = arg.partition("=")
-        # `--j` and `--fo` are the shortest prefixes no other convo option shares.
+        # `--j` is the shortest prefix of --json and `--f` of --format. argparse reads
+        # `--f` as --format on projects, tools and sessions. It is ambiguous on search
+        # and inspect, --full on index and index-guard, and unknown elsewhere, so
+        # `--f json` on those commands is a usage error anyway.
         if len(arg) >= len("--j") and "--json".startswith(arg):
             as_json = True
-        elif len(name) >= len("--fo") and "--format".startswith(name):
+        elif len(name) >= len("--f") and "--format".startswith(name):
             if sep:
                 fmt = value
             elif i + 1 < len(argv):

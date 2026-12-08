@@ -129,6 +129,8 @@ def test_usage_error_under_format_json_is_the_error_envelope(
         (["search", "kafka", "--form", "json", "--limit", "0"], "--limit must be a positive"),
         (["search", "kafka", "--forma=json", "--limit", "0"], "--limit must be a positive"),
         (["sessions", "--form=json", "--limit", "0"], "--limit must be a positive integer"),
+        (["sessions", "--f", "json", "--limit", "0"], "--limit must be a positive integer"),
+        (["projects", "--f=json", "--bogus"], "unrecognized arguments: --bogus"),
     ],
 )
 def test_usage_error_envelope_carries_the_argparse_message(
@@ -177,8 +179,9 @@ def test_usage_error_exit_codes_at_the_entry_point(tmp_path: Path) -> None:
         (["search", "kafka", "--forma=json"], True),
         (["search", "kafka", "--fo", "json"], True),
         (["search", "kafka", "--form", "prose"], False),
-        # `--f` is ambiguous on search (--fields, --format), and `--jsonx` is not --json.
-        (["search", "kafka", "--f", "json"], False),
+        # `--f` counts on every command, since it is --format on projects, tools and sessions.
+        (["search", "kafka", "--f", "json"], True),
+        # `--jsonx` is not --json.
         (["search", "kafka", "--jsonx"], False),
     ],
 )

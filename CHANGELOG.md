@@ -119,9 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A usage error under `--json` or `--format json`, or an abbreviation of
-  them such as `--js` (an unknown flag, a missing argument, or a bad value
-  such as `--since 7x` or `--limit 0`) returns the error envelope with exit 1
+- A usage error (an unknown flag, a missing argument, or a bad value such as
+  `--since 7x` or `--limit 0`) under `--json` or `--format json`, or an
+  abbreviation of them such as `--js`, returns the error envelope with exit 1
   on every command, as JSON-ENVELOPE.md promises.
   Before, it printed nothing on stdout. Without those flags it is argparse's
   text on stderr with exit 2, as before. A bad `--since` now names the valid

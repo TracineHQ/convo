@@ -98,6 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The GitHub release job no longer runs when the prerelease check fails.
+  Before, it could create a release marked stable with nothing uploaded to
+  PyPI behind it.
 - `convo search` reads each hit's `position` from `message_positions` instead
   of numbering every message in each hit's session on every query. A search
   with hits in a 32k-message session drops from about 120 ms to 7 to 10 ms

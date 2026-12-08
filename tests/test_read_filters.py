@@ -126,7 +126,7 @@ def test_since_iso_includes_fractional_seconds_for_lex_compare() -> None:
     ``.500Z`` < ``Z``). The fix: format cutoff with microseconds.
     """
     fixed_now = datetime(2024, 1, 1, 12, 0, 1, tzinfo=UTC)
-    with patch.object(_filters_mod, "datetime") as mock_dt:
+    with patch.object(_filters_mod, "datetime", autospec=True) as mock_dt:
         mock_dt.now.return_value = fixed_now
         cutoff = since_iso(timedelta(seconds=1, microseconds=500_000))
 

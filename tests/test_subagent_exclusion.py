@@ -252,15 +252,15 @@ def test_stats_files_count_subagent_transcripts_on_request(populated: Database) 
     assert stats_files(populated, since=timedelta(days=7), include_subagents=True).total == 4
 
 
-def test_stats_files_keep_the_guard_log_either_way(populated: Database) -> None:
+def test_stats_files_leave_out_the_guard_log_either_way(populated: Database) -> None:
     assert populated.conn is not None
     populated.conn.execute(
         "INSERT INTO source_files(path, size, mtime_ns, last_indexed_at, kind) "
         "VALUES ('/data/guard.jsonl', 10, 0, '2026-04-29T00:00:00Z', 'guard_decisions')"
     )
     populated.conn.commit()
-    assert stats_files(populated).total == 3
-    assert stats_files(populated, include_subagents=True).total == 5
+    assert stats_files(populated).total == 2
+    assert stats_files(populated, include_subagents=True).total == 4
 
 
 # --------------------------------------------------------------------------- summary and diff

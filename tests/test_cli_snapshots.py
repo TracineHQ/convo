@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
 
 from convo.cli import main
+from tests._seed import seed_escaped_command
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -125,3 +127,35 @@ def test_top_level_help_lists_snapshots(capsys: pytest.CaptureFixture[str]) -> N
         main(["--help"])
     out = capsys.readouterr().out
     assert "snapshots" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
+def test_snapshot_dir_with_escape_prints_as_text_in_prose_and_raw_in_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    snapshot_dir = tmp_path / "snaps\x1b[8m"
+    seed_escaped_command(live)
+    snapshot_dir.mkdir()
+    monkeypatch.setenv("CONVO_DB", str(live))
+    monkeypatch.setenv("CONVO_BACKUP_DIR", str(snapshot_dir))
+
+    assert main(["snapshots"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "snaps\\x1b[8m" in out
+
+    assert main(["info"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "snaps\\x1b[8m" in out
+
+    assert main(["backup", "--auto"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "snaps\\x1b[8m" in out
+
+    assert main(["snapshots", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["snapshots"]["snapshot_dir"] == str(snapshot_dir)

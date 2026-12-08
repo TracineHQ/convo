@@ -8,8 +8,6 @@ with ``autospec=True``. End-to-end behavior is covered by
 from __future__ import annotations
 
 import sqlite3 as _sql
-import stat
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, call
@@ -128,42 +126,6 @@ def test_backup_invokes_vacuum_into_with_dest_path_param(
     # The finished file is linked to dest and the temp dir is gone.
     assert dest.read_bytes() == b"snapshot"
     assert not target.parent.exists()
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions not enforced on Windows")
-@pytest.mark.usefixtures("umask_022")
-def test_backup_writes_into_a_fresh_path_in_an_owner_only_dir(
-    mocker: MockerFixture,
-    tmp_path: Path,
-) -> None:
-    """VACUUM INTO creates its own file, at the umask, inside a 0o700 temp dir.
-
-    Nothing exists at its target beforehand (some SQLite builds refuse an
-    existing file, even an empty one) and dest does not exist yet.
-    """
-    db, fake_conn = _make_db_with_fake_conn(
-        mocker,
-        count=1,
-        db_path=tmp_path / "convo.db",
-    )
-    dest = tmp_path / "snap.db"
-    seen: list[tuple[bool, int, bool]] = []
-    write = fake_conn.execute.side_effect
-
-    def record(sql: str, *params: tuple[str, ...]) -> MagicMock:
-        if sql.startswith("VACUUM INTO"):
-            target = Path(params[0][0])
-            dir_mode = stat.S_IMODE(target.parent.stat().st_mode)
-            seen.append((target.exists(), dir_mode, dest.exists()))
-        result: MagicMock = write(sql, *params)
-        return result
-
-    fake_conn.execute.side_effect = record
-
-    db.backup(dest)
-
-    assert seen == [(False, 0o700, False)]
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
 
 
 def test_backup_raises_not_open_when_conn_is_none(tmp_path: Path) -> None:

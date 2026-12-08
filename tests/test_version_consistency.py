@@ -12,9 +12,13 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import convo
-from convo.cli import _STATS_FAMILIES
+from convo.cli import _STATS_FAMILIES, main
+
+if TYPE_CHECKING:
+    import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,3 +58,14 @@ def test_readme_documents_every_stats_family() -> None:
             f"stats family {family!r} is registered in convo.cli._STATS_FAMILIES "
             f"but is not documented in README.md"
         )
+
+
+def test_json_envelope_doc_shows_the_suggestion_search_emits(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db = str(tmp_path / "convo.db")
+    assert main(["--db", db, "search", "kafka-consumer-lag", "--json"]) == 0
+    suggestion = json.loads(capsys.readouterr().out)["search"]["suggestions"][0]
+    doc = (REPO_ROOT / "JSON-ENVELOPE.md").read_text(encoding="utf-8")
+    assert json.dumps(suggestion) in doc

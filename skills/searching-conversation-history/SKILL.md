@@ -125,8 +125,7 @@ agent job, or when a search they expect to hit comes back empty.
 ## JSON output (when needed)
 
 Add `--json` to get machine-parseable output. `search`, `projects`, `tools`
-and `sessions` also take `--format json`; use it for `search`, where `--json`
-is deprecated. The v2
+and `sessions` also take `--format json`, which does the same. The v2
 envelope shape is `{"schema_version": 2, "<command>": {...}}`. See
 `JSON-ENVELOPE.md` at the repo root for per-command field contracts.
 

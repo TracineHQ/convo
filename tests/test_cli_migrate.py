@@ -309,3 +309,30 @@ def test_index_still_migrates(
     assert "applying 0005_fk_child_indexes.sql" in out.err
     assert f"migrated schema 4 -> {SCHEMA_VERSION}" in out.err
     assert json.loads(out.out)["index"]["status"] == "success"
+
+
+def test_index_guard_says_on_stderr_that_it_migrates(
+    v4_db: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    log = tmp_path / "guard-decisions.jsonl"
+    record = {
+        "v": 1,
+        "schema_version": 1,
+        "mode": "enforce",
+        "timestamp": "2026-05-01T12:00:00.000000Z",
+        "hook_id": "guard.bash_command_validator",
+        "event": "PreToolUse",
+        "decision": "deny",
+        "reason": "denied",
+        "session_id": "sess-1",
+    }
+    log.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert main(["--db", str(v4_db), "index-guard", "--path", str(log), "--json"]) == 0
+    out = capsys.readouterr()
+    assert _version(v4_db) == SCHEMA_VERSION
+    # Like `convo index`: on stderr, so the JSON envelope stays alone on stdout.
+    assert "applying 0005_fk_child_indexes.sql" in out.err
+    assert f"migrated schema 4 -> {SCHEMA_VERSION}" in out.err
+    assert json.loads(out.out)["guard"]["inserted_rows"]["guard_decisions"] == 1

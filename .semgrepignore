@@ -1,0 +1,27 @@
+# With no .semgrepignore, semgrep uses its default ignore list, which skips
+# tests/ and so hides the test rules in .semgrep/test-quality.yml. This file
+# replaces that list: it keeps the default entries except the test paths.
+
+# Version control
+.git
+.svn
+.hg
+_darcs
+CVS
+
+# Build output and large generated files
+build/
+vendor/
+dist/
+*.min.js
+.env/
+.tox/
+
+# Package managers and virtual environments
+node_modules/
+.npm/
+.yarn/
+.venv/
+_opam/
+_build/
+_cargo/

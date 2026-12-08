@@ -2,7 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/TracineHQ/convo/ci.yml?branch=main&label=CI)](https://github.com/TracineHQ/convo/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/TracineHQ/convo/badge)](https://scorecard.dev/viewer/?uri=github.com/TracineHQ/convo)
-[![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue.svg)](https://www.python.org/)
 [![PyPI version](https://img.shields.io/pypi/v/tracine-convo)](https://pypi.org/project/tracine-convo/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -217,8 +217,6 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   - Each hit reports its message `position`; pass it to
     `convo inspect <session> --from-message P --to-message P --max-chars 0`
     for the full text.
-  - `--json` still works as an alias for `--format json` but is deprecated
-    for `search`.
 - `convo inspect <session-id> | --latest [--json] [--full] [--timeline]
   [--from-message N] [--to-message M] [--max-chars N]` -- session timeline
   with inline tool calls. Accepts a UUID prefix; ambiguous prefixes list
@@ -266,8 +264,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   and sample session ids; without it, a snapshot is written first (as
   `convo backup --auto`), so `convo restore --latest` undoes the tagging.
 
-`projects`, `tools` and `sessions` also accept `--json` as an alias for
-`--format json`.
+`search`, `projects`, `tools` and `sessions` also accept `--json` as an alias
+for `--format json`.
 
 ### Subagent sessions
 

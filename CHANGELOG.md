@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CI tests on Python 3.14 and 3.15, on Linux and Windows like 3.12 and 3.13,
+  and the package lists both in its classifiers. The suite passes on both.
 - `convo tag-sdk [--project P] [--dry-run]` fills in session entrypoints the
   index could not record: from transcripts still on disk, and, with
   `--project`, by tagging templated pipeline runs whose transcript is gone as

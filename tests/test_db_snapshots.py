@@ -152,7 +152,7 @@ def test_restore_unlinks_sidecars_before_replace(
         observed["shm_existed_at_replace"] = shm_path.exists()
         real_replace(src, dst)
 
-    with patch.object(os, "replace", side_effect=spy_replace):
+    with patch.object(os, "replace", autospec=True, side_effect=spy_replace):
         db.restore_snapshot(snap)
 
     assert observed["wal_existed_at_replace"] is False
@@ -242,7 +242,7 @@ def test_restore_staging_is_owner_only_while_it_is_written(
         real_copy(fsrc, fdst)
         modes.append(stat.S_IMODE(staging.lstat().st_mode))
 
-    with patch.object(shutil, "copyfileobj", spy_copy):
+    with patch.object(shutil, "copyfileobj", autospec=True, side_effect=spy_copy):
         db.restore_snapshot(snap)
 
     assert modes == [0o600, 0o600]
@@ -418,6 +418,48 @@ def test_restore_from_a_case_alias_of_the_staging_file_keeps_its_data(
     db.restore_snapshot(alias)
 
     assert not staging.exists()
+    assert db.conn is not None
+    assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    rows = db.conn.execute("SELECT path FROM source_files").fetchall()
+    assert [r[0] for r in rows] == ["/a.jsonl"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows won't unlink a file another open handle shares",
+)
+def test_restore_from_an_alias_that_goes_with_the_staging_file_keeps_its_data(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    # The case-alias test above needs a case-insensitive filesystem, which Linux CI
+    # lacks. Here a hard link plays the alias, and clearing the old staging file
+    # removes the link too, as it would remove a case alias. Restore must already
+    # hold the source open by then, or it has nothing left to copy.
+    seed_source_file(db, path="/a.jsonl")
+    snap = db.backup_snapshot(tmp_path / "snaps")
+    seed_source_file(db, path="/b.jsonl")
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    shutil.copyfile(snap, staging)
+    alias = tmp_path / "alias.db"
+    os.link(staging, alias)
+    real_remove = _db_module._remove_stale_staging
+
+    def remove_with_alias(path: Path) -> None:
+        real_remove(path)
+        alias.unlink()
+
+    with patch.object(
+        _db_module,
+        "_remove_stale_staging",
+        autospec=True,
+        side_effect=remove_with_alias,
+    ) as remove:
+        db.restore_snapshot(alias)
+
+    remove.assert_called_once_with(staging)
+    assert not staging.exists()
+    assert not alias.exists()
     assert db.conn is not None
     assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     rows = db.conn.execute("SELECT path FROM source_files").fetchall()

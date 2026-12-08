@@ -102,6 +102,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays on pull requests, and the release smoke keeps one macOS cell.
 - Every release job after the build downloads the build's artifact by its ID,
   so a later job cannot replace the files that get published.
+- Semgrep's test rules now scan `tests/`: a committed `.semgrepignore`
+  replaces semgrep's default ignore list, which skipped it.
+  `pre-commit run --all-files` passes, since the line-ending hook leaves the
+  CRLF `bin/convo.cmd` alone. Tests ignore `CONVO_DB` and `CONVO_BACKUP_DIR`
+  from the caller's shell, and a wall-clock test that runs over its budget
+  prints the time it took and the budget.
 - The release and CI builds pin hatchling and every package it needs to exact
   versions and sha256 hashes from `.github/build-constraints.txt`
   (`uv build --build-constraint ... --require-hashes`), so a release is built

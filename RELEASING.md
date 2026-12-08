@@ -42,8 +42,10 @@ The manual checklist below is the operator-local fallback.
 
       `.github/build-constraints.txt` pins hatchling and every package it
       needs to exact versions and sha256 hashes, and `--require-hashes` fails
-      the build if a download does not match. Dependabot updates it from
-      `.github/build-constraints.in`. To update it by hand, change the
+      the build if a download does not match. Dependabot's `uv` entry scans
+      `.github/`, so it is expected to propose hatchling bumps from
+      `.github/build-constraints.in`; the other pins only move with a
+      hatchling bump or a security update. To update it by hand, change the
       hatchling version in the `.in` file (pick a release at least 7 days old)
       and rerun the command in the `.txt` file's header:
       `uv pip compile --generate-hashes --universal --python-version 3.12 .github/build-constraints.in -o .github/build-constraints.txt`.

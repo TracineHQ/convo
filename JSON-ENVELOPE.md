@@ -577,6 +577,11 @@ Guard-log variant (`convo index-guard --json`):
 `skipped_reason` is non-null when the file was sha256-unchanged (no-op).
 `error` is non-null when ingest failed.
 
+Without `--path`, when no log is found at `$GUARD_DECISIONS_PATH` or the
+default path, the body is `{"status": "no_log", "path": null,
+"inserted_rows": {}}` and the exit code is 0. An explicit `--path` that does
+not exist returns the error envelope (`path not found: ...`) with exit 1.
+
 ---
 
 ### `migrate`
@@ -707,6 +712,16 @@ prefix, project not found, etc.) emits:
 ```
 
 Exit code is always 1 for error envelopes.
+
+Usage errors follow the same contract on every command. An unknown flag, a
+missing argument, or a flag value that fails validation (a bad `--since`,
+`--limit` or `--fields`, an unknown `--format`) returns the error envelope
+with exit 1 when `--json`, `--format json` or `--format=json` is on the
+command line. `message` is argparse's message, such as
+`argument --since: invalid --since span: '7x' (...)`. Arguments after a bare
+`--` are not flags and do not count. Without one of those flags, argparse
+prints the usage line and the message on stderr, nothing on stdout, and exits
+2.
 
 A read command on a DB older than it can query (schema 3 or earlier), or
 `convo index --no-migrate` on a DB with pending migrations, returns an error

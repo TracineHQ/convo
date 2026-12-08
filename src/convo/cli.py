@@ -39,7 +39,7 @@ from convo.analytics import (
     stats_sessions,
     stats_tools,
 )
-from convo.cli_errors import precheck_argv
+from convo.cli_errors import ConvoArgumentParser, UsageError, json_requested, precheck_argv
 from convo.db import (
     ENTRYPOINT_SCHEMA_VERSION,
     READ_MIN_SCHEMA_VERSION,
@@ -238,6 +238,17 @@ def _hook_run_lock(db_path: Path) -> Iterator[str | None]:
         writer.release()
 
 
+def _since_arg(s: str) -> timedelta:
+    """Argparse type for `--since`: keeps parse_span's message, which names the valid forms.
+
+    argparse reports a plain ValueError from a type as "invalid parse_span value".
+    """
+    try:
+        return parse_span(s)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _positive_int(s: str) -> int:
     """Argparse type for `--limit`: rejects zero and negatives.
 
@@ -358,7 +369,7 @@ class _RawVersionAction(argparse.Action):
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser: argparse.ArgumentParser = ConvoArgumentParser(
         prog="convo",
         epilog=(
             "Environment variables: CONVO_DB (default DB path), "
@@ -677,7 +688,7 @@ def _add_search_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     search_p.add_argument("query", help="Search query string.")
     search_p.add_argument(
         "--since",
-        type=parse_span,
+        type=_since_arg,
         default=None,
         help="Only include hits newer than this span (e.g. 7d, 24h, 90m, 30s, 2w, 1y).",
     )
@@ -870,7 +881,7 @@ def _add_stats_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     stats_p.add_argument(
         "--since",
-        type=parse_span,
+        type=_since_arg,
         default=None,
         help="Only include rows newer than this span (e.g. 7d, 24h, 90m, 30s, 2w, 1y).",
     )
@@ -904,24 +915,31 @@ def _add_include_subagents_arg(parser: argparse.ArgumentParser, help_text: str) 
 
 
 def main(argv: list[str] | None = None) -> int:
-
-    precheck_argv(sys.argv[1:] if argv is None else argv)
-    parser = _build_parser()
-    args = parser.parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        precheck_argv(argv)
+        args = _build_parser().parse_args(argv)
+    except UsageError as exc:
+        # The same contract on every command: the error envelope and exit 1 when
+        # argv asks for JSON, argparse's stderr text and exit 2 otherwise.
+        if not json_requested(argv):
+            exc.exit_as_text()
+        _print_error_envelope(str(exc))
+        return 1
     try:
         return _dispatch(args)
     except (RuntimeError, ValueError, FileExistsError, OSError, sqlite3.DatabaseError) as exc:
         if getattr(args, "as_json", False) or getattr(args, "format", None) == "json":
-            envelope = {
-                "schema_version": ERROR_ENVELOPE_VERSION,
-                "error": {"message": str(exc)},
-            }
-            print(json.dumps(envelope))
+            _print_error_envelope(str(exc))
         else:
             # A message can quote transcript text, such as the candidate project
             # paths of an ambiguous --project.
             print(f"convo: {escape_control_chars(str(exc))}", file=sys.stderr)
         return 1
+
+
+def _print_error_envelope(message: str) -> None:
+    print(json.dumps({"schema_version": ERROR_ENVELOPE_VERSION, "error": {"message": message}}))
 
 
 def _dispatch(args: argparse.Namespace) -> int:
@@ -1251,10 +1269,12 @@ def _report_index_busy(args: argparse.Namespace) -> int:
 def _index_guard_command(args: argparse.Namespace, db_path: Path) -> int:
     log_path = resolve_guard_log_path(args.path)
     if log_path is None:
-        # Explicit --path that doesn't resolve is an error (exit 1). Auto-discovery
-        # finding nothing is a clean exit-0 — the user didn't ask for a specific file.
-        explicit_miss = args.path is not None
-        msg = f"path not found: {args.path}" if explicit_miss else "no guard JSONL log found"
+        # An explicit --path that doesn't resolve is an error: main() prints the
+        # error envelope or the stderr line and exits 1. Auto-discovery finding
+        # nothing is a clean exit 0, since the user didn't ask for a specific file.
+        if args.path is not None:
+            msg = f"path not found: {args.path}"
+            raise RuntimeError(msg)
         if args.as_json:
             envelope = {
                 "schema_version": INDEX_ENVELOPE_VERSION,
@@ -1262,8 +1282,8 @@ def _index_guard_command(args: argparse.Namespace, db_path: Path) -> int:
             }
             print(json.dumps(envelope))
         else:
-            print(f"convo: {msg}", file=sys.stderr)
-        return 1 if explicit_miss else 0
+            print("convo: no guard JSONL log found", file=sys.stderr)
+        return 0
     with _writer_lock(db_path), Database(db_path, migrate=False) as db:
         _migrate_noting_it(db)
         result = index_guard_file(db, log_path, force=args.full)
@@ -1511,7 +1531,7 @@ def _search_command(args: argparse.Namespace, db_path: Path) -> int:
     fmt = "json" if args.as_json else args.format
     project_resolved: str | None = args.project
 
-    if args.project:
+    if args.project is not None:
         with _read_db(db_path) as _db_proj:
             assert _db_proj.conn is not None
             project_resolved = resolve_project_path(_db_proj.conn, args.project)
@@ -2137,7 +2157,7 @@ def _add_summary_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     )
     summary_p.add_argument(
         "--since",
-        type=parse_span,
+        type=_since_arg,
         default=None,
         help="Only include rows newer than this span (e.g. 7d, 24h, 90m, 30s, 2w, 1y).",
     )
@@ -2312,7 +2332,7 @@ def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
     diff_p.add_argument(
         "--since",
-        type=parse_span,
+        type=_since_arg,
         default=None,
         help="Window length (e.g. 7d, 24h, 90m, 30s, 2w, 1y). Default: 7d.",
     )
@@ -2587,7 +2607,7 @@ def _add_sessions_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     )
     p.add_argument(
         "--since",
-        type=parse_span,
+        type=_since_arg,
         default=None,
         help="Only include sessions newer than this span (e.g. 7d, 24h, 2w, 1y, or ISO date).",
     )

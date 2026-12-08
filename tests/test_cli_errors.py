@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from convo.cli import _build_parser
+from convo.cli import _build_parser, main
 from convo.cli_errors import _GREP_FLAG_HINTS, _INVENTED_FLAG_HINTS
 
 
@@ -35,6 +35,15 @@ def test_grep_flags_rejected_with_hint(flag: str, expected_hint: str) -> None:
     proc = _run_convo("search", "kafka", flag)
     assert proc.returncode != 0
     assert expected_hint in proc.stderr
+
+
+def test_grep_flag_without_json_keeps_text_and_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["search", "kafka", "-i"])
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"convo: error: unknown flag '-i' -- {_GREP_FLAG_HINTS['-i']}\n"
 
 
 @pytest.mark.parametrize(

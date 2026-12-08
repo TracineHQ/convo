@@ -83,7 +83,9 @@ jobs:
       - name: Install dev deps
         run: uv sync --locked --extra dev
       - name: Build wheel and sdist
-        run: uv build
+        # Hatchling and every package it needs come from the exact versions and
+        # hashes in .github/build-constraints.txt. ci.yml builds the same way.
+        run: uv build --build-constraint .github/build-constraints.txt --require-hashes
       - name: List artifacts
         run: ls -la dist/
       - name: Verify migrations are bundled in the wheel

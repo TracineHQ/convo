@@ -8,6 +8,7 @@ import pytest
 
 from convo.db import Database
 from convo.read.info import InfoReport, ProjectCount, gather_info
+from convo.read.snapshots import list_snapshots
 from tests._seed import (
     seed_message,
     seed_session,
@@ -138,3 +139,23 @@ def test_gather_info_raises_when_db_closed(db_path: Path) -> None:
     db.close()
     with pytest.raises(RuntimeError, match="not open"):
         gather_info(db)
+
+
+def test_gather_info_counts_the_snapshots_convo_snapshots_lists(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_dir = tmp_path / "snaps"
+    snapshot_dir.mkdir()
+    monkeypatch.setenv("CONVO_BACKUP_DIR", str(snapshot_dir))
+    (snapshot_dir / "convo-20260101-000000-000000.db").write_bytes(b"x" * 100)
+    # Matches the `convo-*.db` glob, but is not a timestamped snapshot, so
+    # `convo snapshots` leaves it out and `restore --latest` never picks it.
+    (snapshot_dir / "convo-before-upgrade.db").write_bytes(b"y" * 250)
+
+    report = gather_info(db)
+
+    listed = list_snapshots(snapshot_dir)
+    assert report.snapshot_count == len(listed) == 1
+    assert report.snapshot_total_bytes == sum(s.size_bytes for s in listed) == 100

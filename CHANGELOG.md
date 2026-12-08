@@ -225,10 +225,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missed; now an exact id matches as typed, then a whole id in another case,
   then a prefix ignoring case. Ids that differ only in case are reported as
   ambiguous unless you type one exactly.
-- `--since` windows, `diff`'s current window among them, end now, with five
-  minutes allowed for clock skew, so a session dated in the future no longer
-  falls inside every window. `inspect --latest` passes over such sessions,
-  and `convo sessions` lists them after current ones.
+- `--since` windows, `diff`'s current window among them, end five minutes
+  past now to allow for clock skew, so a session dated further ahead no longer
+  falls inside every window. `inspect --latest` passes over sessions dated
+  more than five minutes ahead, and `convo sessions` lists them after current
+  ones.
 - `--project`, and `search --session` and `--tool`, take `%` and `_` as plain
   characters. They were SQL wildcards, so `--project _` matched every project
   and `--project my_serv` picked `/x/my-service`.

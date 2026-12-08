@@ -2323,7 +2323,10 @@ def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "--since",
         type=parse_span,
         default=None,
-        help="Window length (e.g. 7d, 24h, 90m, 30s, 2w, 1y). Default: 7d.",
+        help=(
+            "Span of each window; the current one also runs five minutes past now "
+            "(e.g. 7d, 24h, 90m, 30s, 2w, 1y). Default: 7d."
+        ),
     )
     diff_p.add_argument(
         "--project",

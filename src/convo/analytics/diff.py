@@ -101,7 +101,7 @@ def compute_diff(
     include_sdk: bool = False,
     include_subagents: bool = False,
 ) -> DiffReport:
-    """Run the stats aggregations over [now-span, now) and [now-2*span, now-span).
+    """Run the stats aggregations over [now-span, now+FUTURE_SKEW) and [now-2*span, now-span).
 
     The current window reaches `FUTURE_SKEW` past now, as every other --since
     window does, so a transcript written on a clock slightly ahead counts in

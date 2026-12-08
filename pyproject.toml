@@ -63,13 +63,6 @@ required-version = ">=0.11.8"
 [tool.hatch.build.targets.wheel]
 packages = ["src/convo"]
 
-# Explicit mapping for SQL migration files. Hatchling does not include
-# non-Python data files inside packages by default; force-include guarantees
-# they ship in the wheel. When you add 0002_*.sql, append it here.
-[tool.hatch.build.targets.wheel.force-include]
-"src/convo/migrations/0001_init.sql" = "convo/migrations/0001_init.sql"
-"src/convo/migrations/0002_guard_decisions.sql" = "convo/migrations/0002_guard_decisions.sql"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
@@ -93,7 +86,6 @@ show_missing = true
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["bench/results"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -139,10 +131,6 @@ ignore = [
     "PLR0913", "PLR0917",
     # /tmp paths in tests are data fixtures, not real filesystem targets.
     "S108",
-]
-"bench/**" = [
-    # Bench scripts are exploratory; relax the rules we apply to library code.
-    "D", "ANN", "PLR2004", "T201",
 ]
 "scripts/**" = [
     # `scripts/` is intentionally not a package, uses stdout, and is minimal.

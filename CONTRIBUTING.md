@@ -41,8 +41,9 @@ Before opening a pull request, run:
 just check
 ```
 
-That runs ruff, mypy strict, format check, and the test suite with coverage.
-If you do not have `just`, the equivalent commands are in the `justfile`.
+That runs ruff, mypy strict, format check, vulture, and the test suite with
+coverage. If you do not have `just`, the equivalent commands are in the
+`justfile`.
 
 ## Code style
 

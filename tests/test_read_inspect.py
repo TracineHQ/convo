@@ -193,6 +193,12 @@ def test_inspect_session_full_loads_more_messages_than_sqlite_binds(
         ("tc-last-1", "Edit"),
     ]
     assert view.messages[1].tool_calls == ()
+    assert [tc.id for message in view.messages for tc in message.tool_calls] == [
+        "tc-first",
+        "tc-boundary",
+        "tc-last-0",
+        "tc-last-1",
+    ]
 
 
 def test_inspect_cli_full_json_loads_more_messages_than_sqlite_binds(

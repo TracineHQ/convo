@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from convo.cli import main
+from convo.db import Database
+from tests._seed import ESC_PROJECT, seed_escaped_command, seed_session, seed_source_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,6 +65,53 @@ def test_sessions_project_filter(seeded_db_path: str) -> None:
     for s in items:
         assert s["project_path"] is not None
         assert "site-deploy" in s["project_path"]
+
+
+# A session id is its transcript's file name, so it can carry escapes too.
+_ESC_SID = "sess\x1b[2J-2"
+
+
+def _seed_escaped_sessions(live: Path) -> None:
+    seed_escaped_command(live)
+    with Database(live) as db:
+        sfid = seed_source_file(db, path="/data/two.jsonl")
+        seed_session(db, sfid, sid=_ESC_SID, project_path=ESC_PROJECT)
+
+
+def test_sessions_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _seed_escaped_sessions(live)
+
+    assert main(["sessions"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    escaped_id = "sess\\x1b[2J-2"
+    project = "/proj/\\x1b[8m/esc"
+    assert f"\n{escaped_id.ljust(36)}  {project}  " in out
+    # The project column is as wide as the escaped text, not the raw text.
+    assert f"\n{'-' * 36}  {'-' * len(project)}  " in out
+
+
+def test_sessions_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _seed_escaped_sessions(live)
+
+    assert main(["sessions", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    items = json.loads(out)["sessions"]["items"]
+    assert {i["id"] for i in items} == {"s1", _ESC_SID}
+    assert {i["project_path"] for i in items} == {ESC_PROJECT}
 
 
 @pytest.mark.parametrize(

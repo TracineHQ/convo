@@ -52,6 +52,9 @@ CREATE INDEX idx_tool_calls_name_session ON tool_calls(name, session_id);
 -- index idx_tool_calls_session
 CREATE INDEX idx_tool_calls_session ON tool_calls(session_id);
 
+-- index idx_tool_calls_started
+CREATE INDEX idx_tool_calls_started ON tool_calls(started_at);
+
 -- index idx_tool_results_message
 CREATE INDEX idx_tool_results_message ON tool_results(message_id);
 

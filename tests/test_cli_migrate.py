@@ -162,6 +162,7 @@ def test_migrate_v5_to_v6_numbers_existing_messages(
     assert [(m["version"], m["filename"]) for m in body["applied"]] == [
         (6, "0006_message_positions.sql"),
         (7, "0007_session_entrypoint.sql"),
+        (8, "0008_tool_calls_started_index.sql"),
     ]
     conn = sqlite3.connect(db_path)
     try:

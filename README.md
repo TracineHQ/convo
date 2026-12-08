@@ -176,8 +176,9 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
 - `convo index [--full] [--projects-dir PATH] [--session ID] [--dry-run]
   [--json]` -- walk `~/.claude/projects/<slug>/*.jsonl` and each session's
   subagent transcripts, most recently modified first, and populate the
-  database. Idempotent: skips files whose sha256 hasn't changed. `--full`
-  re-indexes everything; `--session` indexes one session's transcript and its
+  database. Idempotent: skips a file whose size and modification time match
+  the last run without reading it, and otherwise one whose sha256 hasn't
+  changed. `--full` re-indexes everything; `--session` indexes one session's transcript and its
   subagents'. Applies pending migrations, and waits for any other convo writer
   to finish (`--no-wait` exits instead; `--no-migrate` refuses to migrate).
   `--dry-run` does neither.

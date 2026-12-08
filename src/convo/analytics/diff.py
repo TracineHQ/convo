@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from convo.analytics._constants import SECONDS_PER_DAY
+from convo.analytics._constants import FIRST_USER_SEQ, SECONDS_PER_DAY
 from convo.read._db_access import open_ro
 from convo.read.filters import interactive_sessions, top_level_sessions
 
@@ -181,13 +181,14 @@ def _window(
     upper_iso = _format_iso(upper)
     scope = scope or _Scope()
     bounds = (conn, lower_iso, upper_iso, project)
+    commands = _commands_query(*bounds, scope.aliased)
     return WindowSnapshot(
         lower=lower_iso,
         upper=upper_iso,
         tool_calls_total=_tool_calls_total(*bounds, scope.tool_calls),
         tool_calls_by_name=_tool_calls_by_name(*bounds, scope.tool_calls),
-        commands_total=_commands_total(*bounds, scope.aliased),
-        commands_top=_commands_top(*bounds, scope.aliased),
+        commands_total=len(commands),
+        commands_top=_commands_top(commands),
         sessions_count=_sessions_count(*bounds, scope.sessions),
         sessions_median_seconds=_sessions_median(*bounds, scope.sessions),
         sessions_p95_seconds=_sessions_p95(*bounds, scope.sessions),
@@ -265,18 +266,11 @@ def _commands_query(
     _and_scope(where, scope)
     where_sql = " AND ".join(where)
     base_sql = (
-        "SELECT m.content AS content "
-        "FROM messages m "
-        "JOIN sessions s ON s.id = m.session_id "
-        "JOIN ("
-        "    SELECT session_id, MIN(seq) AS min_seq "
-        "    FROM messages "
-        "    WHERE role = 'user' "
-        "    GROUP BY session_id"
-        ") first ON first.session_id = m.session_id AND first.min_seq = m.seq "
-        "WHERE "
+        "SELECT m.content AS content FROM messages m JOIN sessions s ON s.id = m.session_id WHERE "
     )
-    sql = base_sql + where_sql  # WHERE built from fixed allow-list; binds parameterized.
+    # WHERE built from fixed allow-list; binds parameterized. Window-bounded:
+    # see FIRST_USER_SEQ.
+    sql = base_sql + where_sql + " AND m.seq = " + FIRST_USER_SEQ
     rows = conn.execute(sql, params).fetchall()
     return [_normalize_command(r["content"] if r["content"] is not None else "") for r in rows]
 
@@ -288,17 +282,9 @@ def _normalize_command(content: str) -> str:
     return collapsed
 
 
-def _commands_total(
-    conn: sqlite3.Connection, lower: str, upper: str, project: str | None, scope: str | None = None
-) -> int:
-    return len(_commands_query(conn, lower, upper, project, scope))
-
-
-def _commands_top(
-    conn: sqlite3.Connection, lower: str, upper: str, project: str | None, scope: str | None = None
-) -> dict[str, int]:
+def _commands_top(commands: list[str]) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for cmd in _commands_query(conn, lower, upper, project, scope):
+    for cmd in commands:
         counts[cmd] = counts.get(cmd, 0) + 1
     items = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return dict(items[:_COMMANDS_TOP_LIMIT])

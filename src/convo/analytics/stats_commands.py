@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from convo.analytics._constants import FIRST_USER_SEQ
 from convo.read._db_access import open_ro
 from convo.read.filters import interactive_sessions, since_iso, top_level_sessions
 
@@ -103,10 +104,19 @@ def _first_messages(
     if sdk is not None:
         where.append(sdk)
 
-    # Subquery: for each session, find the MIN(seq) among that session's user
-    # messages, then JOIN back to fetch the content.
     # WHERE clause is built from a fixed allow-list above; binds are parameterized.
     where_sql = " AND ".join(where)
+    if cutoff is not None:
+        # Window-bounded: see FIRST_USER_SEQ.
+        windowed_sql = (
+            "SELECT m.content AS content "
+            "FROM messages m "
+            "JOIN sessions s ON s.id = m.session_id "
+            "WHERE " + where_sql + " AND m.seq = " + FIRST_USER_SEQ
+        )
+        return conn.execute(windowed_sql, params).fetchall()
+    # All time: for each session, find the MIN(seq) among that session's user
+    # messages, then JOIN back to fetch the content.
     base_sql = (
         "SELECT m.content AS content "
         "FROM messages m "

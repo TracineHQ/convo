@@ -22,12 +22,13 @@ if TYPE_CHECKING:
 
 DEFAULT_DB_PATH: Path = Path.home() / ".claude" / "convo.db"
 SNAPSHOT_DIR_NAME: str = "convo-backups"
-SCHEMA_VERSION: int = 7
+SCHEMA_VERSION: int = 8
 # Oldest schema the read commands can query. Migrations past it are left to
 # writers and `convo migrate`, so a read never sits through an index build or
 # backfill: 0005 only adds indexes and narrows triggers, 0006 stores message
-# positions, which search counts at query time on an older DB, and 0007 adds
-# `sessions.entrypoint`, without which reads count SDK sessions too.
+# positions, which search counts at query time on an older DB, 0007 adds
+# `sessions.entrypoint`, without which reads count SDK sessions too, and 0008
+# only adds an index.
 READ_MIN_SCHEMA_VERSION: int = 4
 # First schema with the `message_positions` table (migration 0006).
 STORED_POSITIONS_SCHEMA_VERSION: int = 6

@@ -43,6 +43,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `convo index` skips a transcript whose size and modification time match
+  the last run without reading it, as rsync's quick check and git's cached
+  stat data do, and hashes the rest as before. A file indexed within 3 s of
+  its last write is hashed again on the next run, since a same-size rewrite
+  inside one timestamp tick keeps its mtime. A no-change run over 4,320
+  synthetic transcripts took about half the CPU time. An index run now lets
+  the WAL grow and checkpoints once at the end instead of every 1000 pages,
+  which cut the time a large first index spends in commits by about a third.
+- Schema v8 (migration `0008_tool_calls_started_index.sql`) indexes
+  `tool_calls.started_at`. With it, `summary`, `diff` and `stats` read only
+  the `--since` window: tool calls come from the index, and the first user
+  message of each session in the window is looked up per session instead of
+  by grouping every message in the DB. Their output is unchanged.
 - `search`, `stats`, `summary`, `diff` and `sessions` leave SDK sessions out
   by default: those whose entrypoint is `sdk-cli` (headless `claude -p`),
   `sdk-py`, `sdk-ts` or `sdk-inferred`. Interactive (`cli`) sessions and

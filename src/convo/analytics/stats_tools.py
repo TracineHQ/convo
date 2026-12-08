@@ -109,6 +109,16 @@ def _where_and_params(
     return where_sql, params, project is not None
 
 
+def _group_by_name(cutoff: str | None) -> str:
+    """GROUP BY for per-tool rows.
+
+    With a cutoff, the unary `+` stops SQLite from walking idx_tool_calls_name
+    (every call, in name order) and lets it read only the window through
+    idx_tool_calls_started. The groups are the same.
+    """
+    return "GROUP BY tc.name " if cutoff is None else "GROUP BY +tc.name "
+
+
 def _from_clause(*, needs_session_join: bool) -> str:
     base = "FROM tool_calls tc"
     if needs_session_join:
@@ -145,7 +155,7 @@ def _top_by_frequency(
         f"SELECT tc.name AS name, COUNT(*) AS n "
         f"{_from_clause(needs_session_join=needs_join)}"
         f"{where_sql} "
-        "GROUP BY tc.name "
+        f"{_group_by_name(cutoff)}"
         "ORDER BY n DESC, tc.name "
         "LIMIT ?"
     )
@@ -173,7 +183,7 @@ def _error_rates(
         f"{_from_clause(needs_session_join=needs_join)} "
         f"LEFT JOIN tool_results tr ON tr.tool_call_id = tc.id"
         f"{where_sql} "
-        "GROUP BY tc.name "
+        f"{_group_by_name(cutoff)}"
         "ORDER BY tc.name"
     )
     rows = conn.execute(sql, params).fetchall()

@@ -79,6 +79,7 @@ from convo.read.inspect import (
 from convo.read.projects import ProjectRow, list_projects
 from convo.read.prose import (
     PROJECTION_FIELDS,
+    SearchRenderConfig,
     TimelineEvent,
     render_search_hits,
     render_timeline,
@@ -1570,11 +1571,12 @@ def _search_command(args: argparse.Namespace, db_path: Path) -> int:
             dataclasses.replace(h, excerpt=clean)
             for h, (clean, _) in zip(hits, cleaned, strict=True)
         ]
+        config = SearchRenderConfig(fields=args.fields or [])
         prose = render_search_hits(
             query=args.query,
             hits=cleaned_hits,
             total=total,
-            fields=args.fields or [],
+            config=config,
             suggestions=[(s.kind, s.description) for s in suggestions],
         )
         print(prose)
@@ -1610,6 +1612,7 @@ def _suggestions_for(args: argparse.Namespace, hits: list[SearchHit]) -> list[Su
         project=args.project,
         tool=args.tool,
         session=args.session,
+        total_doc_freq={},
     )
 
 

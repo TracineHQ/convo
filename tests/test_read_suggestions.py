@@ -14,6 +14,7 @@ def test_hyphenated_query_suggests_split() -> None:
         project=None,
         tool=None,
         session=None,
+        total_doc_freq={"cross": 100, "examine": 20},
     )
     kinds = [s.kind for s in suggestions]
     assert "split_hyphens" in kinds
@@ -26,10 +27,11 @@ def test_since_set_suggests_widen() -> None:
         project=None,
         tool=None,
         session=None,
+        total_doc_freq={"kafka": 0},
     )
     widen = [s for s in suggestions if s.kind == "widen_since"]
     assert len(widen) == 1
-    assert "30d" in widen[0].description
+    assert widen[0].to_value == "30d"
 
 
 def test_project_set_suggests_drop() -> None:
@@ -39,9 +41,24 @@ def test_project_set_suggests_drop() -> None:
         project="site-deploy",
         tool=None,
         session=None,
+        total_doc_freq={"kafka": 0},
     )
     drops = [s for s in suggestions if s.kind == "drop_project"]
     assert len(drops) == 1
+
+
+def test_three_token_query_suggests_drop_rarest() -> None:
+    suggestions = generate_suggestions(
+        query="kafka migration retry",
+        since_span=None,
+        project=None,
+        tool=None,
+        session=None,
+        total_doc_freq={"kafka": 100, "migration": 50, "retry": 5},
+    )
+    drop_rare = [s for s in suggestions if s.kind == "drop_rare_token"]
+    assert len(drop_rare) == 1
+    assert drop_rare[0].drop_token == "retry"  # noqa: S105 # lowest doc-freq
 
 
 def test_no_filters_no_suggestions() -> None:
@@ -51,6 +68,7 @@ def test_no_filters_no_suggestions() -> None:
         project=None,
         tool=None,
         session=None,
+        total_doc_freq={"kafka": 0},
     )
     assert suggestions == []
 

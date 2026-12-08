@@ -63,8 +63,6 @@ def render_search_hits(
         parts.append(f"{body_label}: {body}")
         parts.append("")
 
-    parts.pop()
-    parts.append("")
     parts.append(_footer(hits))
 
     return "\n".join(parts)

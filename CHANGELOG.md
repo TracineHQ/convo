@@ -119,6 +119,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A usage error (an unknown flag, a missing argument, or a bad value such as
+  `--since 7x` or `--limit 0`) under `--json` or `--format json`, or an
+  abbreviation of them such as `--js`, returns the error envelope with exit 1
+  on every command, as JSON-ENVELOPE.md promises.
+  Before, it printed nothing on stdout. Without those flags it is argparse's
+  text on stderr with exit 2, as before. A bad `--since` now names the valid
+  forms instead of `invalid parse_span value`. `convo index-guard --path` with
+  a missing file returns the error envelope instead of an undocumented
+  `no_log` guard body with exit 1, and `convo search --project ''` resolves
+  the project like the other commands instead of matching nothing.
 - The GitHub release job no longer runs when the prerelease check fails.
   Before, it could create a release marked stable with nothing uploaded to
   PyPI behind it.

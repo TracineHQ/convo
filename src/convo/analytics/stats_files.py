@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 
 _TOP_LIMIT: int = 10
+# `convo index-guard` records guard's decision log as a source file too. It has
+# no sessions, so the session-joined `_filtered` path never counts it.
+_TRANSCRIPTS_ONLY = "kind = 'transcript'"
 # A subagent's transcript is a source file whose session has a dotted id. The
 # only interpolated value is the module constant `SUBAGENT_SESSION_LIKE`.
 _NO_SUBAGENT_FILES = (
@@ -64,7 +67,8 @@ def stats_files(
     `project` filters by `sessions.project_path`. When either filter is set, we
     scope to source_files joined through sessions. Transcripts of SDK sessions
     are left out unless `include_sdk`. Subagent transcripts are source files
-    too, and are left out unless `include_subagents`.
+    too, and are left out unless `include_subagents`. Only transcripts count:
+    an indexed guard decision log never does.
     """
     cutoff = since_iso(since)
     ro = open_ro(db.path)
@@ -92,13 +96,14 @@ def _unfiltered(
     include_subagents: bool,
     sdk_clause: str | None = None,
 ) -> FilesReport:
-    # Both conditions are fixed fragments: `_NO_SUBAGENT_FILES` and `interactive_files`.
-    where: list[str] = []
+    # Every condition is a fixed fragment: `_TRANSCRIPTS_ONLY`, `_NO_SUBAGENT_FILES`
+    # and `interactive_files`.
+    where: list[str] = [_TRANSCRIPTS_ONLY]
     if not include_subagents:
         where.append(_NO_SUBAGENT_FILES)
     if sdk_clause is not None:
         where.append(sdk_clause)
-    scope = (" WHERE " + " AND ".join(where)) if where else ""
+    scope = " WHERE " + " AND ".join(where)
     base_aggregate = (
         "SELECT COUNT(*) AS n, "
         "COALESCE(SUM(size), 0) AS sz, "

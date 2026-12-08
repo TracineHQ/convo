@@ -701,7 +701,7 @@ def _add_search_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
         "--json",
         dest="as_json",
         action="store_true",
-        help="Alias for --format=json (deprecated, use --format=json).",
+        help="Alias for --format=json.",
     )
     search_p.add_argument(
         "--format",
@@ -1262,7 +1262,8 @@ def _index_guard_command(args: argparse.Namespace, db_path: Path) -> int:
         else:
             print(f"convo: {msg}", file=sys.stderr)
         return 1 if explicit_miss else 0
-    with _writer_lock(db_path), Database(db_path) as db:
+    with _writer_lock(db_path), Database(db_path, migrate=False) as db:
+        _migrate_noting_it(db)
         result = index_guard_file(db, log_path, force=args.full)
     if args.as_json:
         envelope = {
@@ -2569,12 +2570,15 @@ def _add_sessions_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     )
     p.add_argument(
         "--since",
-        type=str,
+        type=parse_span,
         default=None,
         help="Only include sessions newer than this span (e.g. 7d, 24h, 2w, 1y, or ISO date).",
     )
     p.add_argument(
-        "--limit", type=int, default=20, help="Maximum sessions to return (default: 20)."
+        "--limit",
+        type=_positive_int,
+        default=20,
+        help="Maximum sessions to return (default: 20).",
     )
     _add_include_sdk(p)
     p.add_argument(
@@ -2649,9 +2653,7 @@ def _tools_command(args: argparse.Namespace, db_path: Path) -> int:
 def _sessions_command(args: argparse.Namespace, db_path: Path) -> int:
     resolved_project = _resolve_project_arg(db_path, args)
 
-    _since: str | None = None
-    if args.since is not None:
-        _since = since_iso(parse_span(args.since))
+    _since = since_iso(args.since)
 
     with _read_db(db_path) as db:
         _note_unfiltered(db, include_sdk=args.include_sdk)

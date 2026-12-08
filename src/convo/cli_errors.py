@@ -18,15 +18,20 @@ _GREP_FLAG_HINTS: dict[str, str] = {
 }
 
 
+_NO_CALLER_BREAKDOWN = (
+    "convo has no per-caller breakdown. `convo stats tools` counts calls per tool; "
+    "`convo stats commands` counts first user messages."
+)
+
 _INVENTED_FLAG_HINTS: dict[str, str] = {
     "--quiet": "did you mean to suppress the footer? convo always emits one. drop --quiet.",
     "--no-color": "convo does not emit ANSI by default in prose mode; drop --no-color.",
-    "--no-index": "did you mean --no-stream? indexing is automatic.",
-    "--by-caller": (
-        "this is a `convo stats` feature, not `convo search`. "
-        "try `convo stats commands --by-caller`."
+    "--no-index": (
+        "reads never index; `convo index` does (the plugin's hooks run it for you). "
+        "drop --no-index."
     ),
-    "--caller": "this is a `convo stats` feature. try `convo stats commands`.",
+    "--by-caller": _NO_CALLER_BREAKDOWN,
+    "--caller": _NO_CALLER_BREAKDOWN,
     "--last": "did you mean --since? use --since 24h for the last day.",
     "--has-newlines": (
         "this filter is not available; use the JSON `excerpt` field and check for `\\n`."
@@ -34,7 +39,10 @@ _INVENTED_FLAG_HINTS: dict[str, str] = {
     "--tree": (
         "this is not yet a feature. `convo inspect --timeline` is the closest existing view."
     ),
-    "--output": "use --format=json or --format=prose.",
+    "--output": (
+        "use --json. search, projects, tools and sessions also take "
+        "--format=json or --format=prose."
+    ),
 }
 
 

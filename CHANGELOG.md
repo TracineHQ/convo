@@ -164,6 +164,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<db>.restoring` that is not a regular file, and refuses to restore from
   `<db>.restoring` itself. The plugin hooks run under `umask 077`, so
   `~/.claude/convo-hook-errors.log` is created `0600`.
+- `convo stats files` and the files section of `convo summary` no longer count
+  a guard log indexed by `convo index-guard` as a transcript file. Without
+  `--since` or `--project`, the totals and the top files list included it.
+- `convo index-guard` says on stderr when it applies pending schema
+  migrations, as `convo index` does. Before, it migrated without a word.
+- `convo info` counts the snapshots `convo snapshots` lists. Before, it also
+  counted any other `convo-*.db` file in the snapshot directory.
+- The hints for rejected flags name only flags and commands convo has.
+  `--no-index` pointed at a `--no-stream` flag, `--by-caller` and `--caller` at
+  a per-caller view of `convo stats commands`, and `--output` at `--format`,
+  which only `search`, `projects`, `tools` and `sessions` take; every command
+  that prints JSON takes `--json`.
+- `convo search --json` is no longer called deprecated in its help, the README
+  or the skill. It is the same flag the other commands take.
+- The `JSON-ENVELOPE.md` zero-hit example shows the suggestion `search`
+  actually prints: kind `split_hyphens`, not `hyphen_split`.
+- `convo sessions` checks `--limit` and `--since` the way `convo search` does:
+  `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
+  message. Before, `--limit -1` listed every session, `--limit 0` listed none,
+  and a bad `--since` exited 1.
 
 ### Removed
 

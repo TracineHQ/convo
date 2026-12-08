@@ -918,7 +918,9 @@ def main(argv: list[str] | None = None) -> int:
             }
             print(json.dumps(envelope))
         else:
-            print(f"convo: {exc}", file=sys.stderr)
+            # A message can quote transcript text, such as the candidate project
+            # paths of an ambiguous --project.
+            print(f"convo: {escape_control_chars(str(exc))}", file=sys.stderr)
         return 1
 
 
@@ -968,7 +970,7 @@ def _backup_command(args: argparse.Namespace, db_path: Path) -> int:
     if args.as_json:
         print(json.dumps(_build_backup_envelope(snapshot_path)))
     elif args.auto:
-        print(f"snapshot written: {snapshot_path}")
+        _print_escaped(f"snapshot written: {snapshot_path}")
     else:
         print(f"backed up to {snapshot_path}")
     return 0
@@ -994,7 +996,7 @@ def _restore_command(args: argparse.Namespace, db_path: Path) -> int:
     if args.as_json:
         print(json.dumps(_build_restore_envelope(src)))
     else:
-        print(f"restored from {src}")
+        _print_escaped(f"restored from {src}")
     return 0
 
 
@@ -1055,7 +1057,7 @@ def _snapshot_to_dict(s: SnapshotInfo) -> dict[str, object]:
 
 
 def _print_snapshots(snapshot_dir: Path, snapshots: list[SnapshotInfo]) -> None:
-    print(f"snapshot_dir  {snapshot_dir}")
+    _print_escaped(f"snapshot_dir  {snapshot_dir}")
     print()
     if not snapshots:
         print("(no snapshots)")
@@ -1202,7 +1204,7 @@ def _index_command(args: argparse.Namespace, db_path: Path) -> int:
             nonlocal i
             i += 1
             if not args.as_json:
-                print(_format_file_line(i, total, projects_dir, result))
+                _print_escaped(_format_file_line(i, total, projects_dir, result))
 
         with Database(db_path, migrate=False) as db:
             if args.no_migrate:
@@ -1278,16 +1280,20 @@ def _index_guard_command(args: argparse.Namespace, db_path: Path) -> int:
         }
         print(json.dumps(envelope))
     else:
+        # The log path can come from guard's redirect pointer file.
         if result.error is not None:
-            print(f"convo: error indexing {log_path}: {result.error}", file=sys.stderr)
+            print(
+                escape_control_chars(f"convo: error indexing {log_path}: {result.error}"),
+                file=sys.stderr,
+            )
             return 1
         if result.skipped_reason is not None:
-            print(f"{log_path}  ({result.skipped_reason})")
+            _print_escaped(f"{log_path}  ({result.skipped_reason})")
         else:
             inserted = result.inserted_rows.get("guard_decisions", 0)
             quarantined = result.inserted_rows.get("quarantined", 0)
             tail = f", {quarantined} quarantined" if quarantined else ""
-            print(f"{log_path}  indexed {inserted} decisions{tail}")
+            _print_escaped(f"{log_path}  indexed {inserted} decisions{tail}")
     return 0
 
 
@@ -1350,7 +1356,7 @@ def _migrate_backup(db: Database, *, as_json: bool) -> tuple[Path | None, str]:
     _announce_snapshot()
     backup_path = db.backup_snapshot()
     if not as_json:
-        print(f"snapshot written: {backup_path}")
+        _print_escaped(f"snapshot written: {backup_path}")
     return backup_path, "written"
 
 
@@ -1482,11 +1488,11 @@ def _print_info(report: InfoReport) -> None:
     else:
         for project in report.top_projects:
             label = _project_label(project)
-            print(f"  {project.session_count:>6}  {label}")
+            _print_escaped(f"  {project.session_count:>6}  {label}")
 
     print()
     print("snapshots:")
-    print(f"  dir          {report.snapshot_dir_path}")
+    _print_escaped(f"  dir          {report.snapshot_dir_path}")
     print(f"  count        {report.snapshot_count}")
     print(f"  total_bytes  {_format_bytes(report.snapshot_total_bytes)}")
 
@@ -1833,7 +1839,7 @@ def _role_icon(role: str) -> str:
 
 
 def _print_escaped(line: str) -> None:
-    """Print a prose line holding transcript text, its control characters made visible."""
+    """Print a prose line of transcript or file text, its control characters made visible."""
     print(escape_control_chars(line))
 
 
@@ -1968,12 +1974,13 @@ def _print_top_frequency(top: tuple[ToolFreq, ...]) -> None:
     if not top:
         print("  (none)")
         return
-    name_w = max(len("tool"), *(len(f.name) for f in top))
-    count_w = max(len("count"), *(len(str(f.count)) for f in top))
+    rows = [(escape_control_chars(f.name), str(f.count)) for f in top]
+    name_w = max(len("tool"), *(len(r[0]) for r in rows))
+    count_w = max(len("count"), *(len(r[1]) for r in rows))
     print(f"  {'tool'.ljust(name_w)}  {'count'.rjust(count_w)}")
     print(f"  {'-' * name_w}  {'-' * count_w}")
-    for f in top:
-        print(f"  {f.name.ljust(name_w)}  {str(f.count).rjust(count_w)}")
+    for name, count in rows:
+        print(f"  {name.ljust(name_w)}  {count.rjust(count_w)}")
 
 
 def _print_error_rates(rates: tuple[ToolErrorRate, ...]) -> None:
@@ -1981,7 +1988,10 @@ def _print_error_rates(rates: tuple[ToolErrorRate, ...]) -> None:
     if not rates:
         print("  (none)")
         return
-    rows = [(er.name, str(er.total), str(er.errors), f"{er.error_rate:.2%}") for er in rates]
+    rows = [
+        (escape_control_chars(er.name), str(er.total), str(er.errors), f"{er.error_rate:.2%}")
+        for er in rates
+    ]
     name_w = max(len("tool"), *(len(r[0]) for r in rows))
     tot_w = max(len("total"), *(len(r[1]) for r in rows))
     err_w = max(len("errors"), *(len(r[2]) for r in rows))
@@ -2047,7 +2057,10 @@ def _print_stats_files(report: FilesReport) -> None:
     if not report.top_files:
         print("  (none)")
         return
-    rows = [(f.path, str(f.message_count), str(f.size_bytes)) for f in report.top_files]
+    rows = [
+        (escape_control_chars(f.path), str(f.message_count), str(f.size_bytes))
+        for f in report.top_files
+    ]
     path_w = max(len("path"), *(len(r[0]) for r in rows))
     mc_w = max(len("messages"), *(len(r[1]) for r in rows))
     sz_w = max(len("size"), *(len(r[2]) for r in rows))
@@ -2068,12 +2081,13 @@ def _print_stats_model(report: ModelReport) -> None:
     if not report.by_model:
         print("  (none)")
         return
-    name_w = max(len("model"), *(len(m.model) for m in report.by_model))
-    count_w = max(len("sessions"), *(len(str(m.session_count)) for m in report.by_model))
+    rows = [(escape_control_chars(m.model), str(m.session_count)) for m in report.by_model]
+    name_w = max(len("model"), *(len(r[0]) for r in rows))
+    count_w = max(len("sessions"), *(len(r[1]) for r in rows))
     print(f"  {'model'.ljust(name_w)}  {'sessions'.rjust(count_w)}")
     print(f"  {'-' * name_w}  {'-' * count_w}")
-    for m in report.by_model:
-        print(f"  {m.model.ljust(name_w)}  {str(m.session_count).rjust(count_w)}")
+    for model, count in rows:
+        print(f"  {model.ljust(name_w)}  {count.rjust(count_w)}")
 
 
 def _print_stats_hooks(report: HooksReport) -> None:
@@ -2086,12 +2100,13 @@ def _print_stats_hooks(report: HooksReport) -> None:
     if not report.top_by_hook:
         print("  (none)")
     else:
-        name_w = max(len("hook_id"), *(len(h.hook_id) for h in report.top_by_hook))
-        count_w = max(len("count"), *(len(str(h.count)) for h in report.top_by_hook))
+        rows = [(escape_control_chars(h.hook_id), str(h.count)) for h in report.top_by_hook]
+        name_w = max(len("hook_id"), *(len(r[0]) for r in rows))
+        count_w = max(len("count"), *(len(r[1]) for r in rows))
         print(f"  {'hook_id'.ljust(name_w)}  {'count'.rjust(count_w)}")
         print(f"  {'-' * name_w}  {'-' * count_w}")
-        for h in report.top_by_hook:
-            print(f"  {h.hook_id.ljust(name_w)}  {str(h.count).rjust(count_w)}")
+        for hook_id, count in rows:
+            print(f"  {hook_id.ljust(name_w)}  {count.rjust(count_w)}")
     print()
     print("by decision:")
     if not report.by_decision:
@@ -2181,7 +2196,7 @@ def _print_summary_report(report: SummaryReport) -> None:
     since_label = _span_to_str(report.since) or "all"
     project_label = report.project if report.project is not None else "all"
     sdk_label = "included" if report.include_sdk else "excluded"
-    print(f"convo summary (since={since_label}, project={project_label}, sdk={sdk_label})")
+    _print_escaped(f"convo summary (since={since_label}, project={project_label}, sdk={sdk_label})")
     print()
     _print_summary_tools(report.tools)
     print()
@@ -2200,12 +2215,13 @@ def _print_summary_tools(report: ToolsReport) -> None:
         print("  (no data)")
         return
     top = report.top_by_frequency[:_SUMMARY_TOP_LIMIT]
-    name_w = max(len("tool"), *(len(f.name) for f in top))
-    count_w = max(len("count"), *(len(str(f.count)) for f in top))
+    rows = [(escape_control_chars(f.name), str(f.count)) for f in top]
+    name_w = max(len("tool"), *(len(r[0]) for r in rows))
+    count_w = max(len("count"), *(len(r[1]) for r in rows))
     print(f"  {'tool'.ljust(name_w)}  {'count'.rjust(count_w)}")
     print(f"  {'-' * name_w}  {'-' * count_w}")
-    for f in top:
-        print(f"  {f.name.ljust(name_w)}  {str(f.count).rjust(count_w)}")
+    for name, count in rows:
+        print(f"  {name.ljust(name_w)}  {count.rjust(count_w)}")
     extra = len(report.top_by_frequency) - len(top)
     if extra > 0:
         print(f"  --- {extra} more")
@@ -2244,7 +2260,7 @@ def _print_summary_files(report: FilesReport) -> None:
         print("  (no data)")
         return
     top = report.top_files[:_SUMMARY_TOP_LIMIT]
-    rows = [(f.path, str(f.message_count)) for f in top]
+    rows = [(escape_control_chars(f.path), str(f.message_count)) for f in top]
     path_w = max(len("path"), *(len(r[0]) for r in rows))
     mc_w = max(len("messages"), *(len(r[1]) for r in rows))
     print(f"  {'path'.ljust(path_w)}  {'messages'.rjust(mc_w)}")
@@ -2262,12 +2278,13 @@ def _print_summary_model(report: ModelReport) -> None:
         print("  (no data)")
         return
     top = report.by_model[:_SUMMARY_TOP_LIMIT]
-    name_w = max(len("model"), *(len(m.model) for m in top))
-    count_w = max(len("sessions"), *(len(str(m.session_count)) for m in top))
+    rows = [(escape_control_chars(m.model), str(m.session_count)) for m in top]
+    name_w = max(len("model"), *(len(r[0]) for r in rows))
+    count_w = max(len("sessions"), *(len(r[1]) for r in rows))
     print(f"  {'model'.ljust(name_w)}  {'sessions'.rjust(count_w)}")
     print(f"  {'-' * name_w}  {'-' * count_w}")
-    for m in top:
-        print(f"  {m.model.ljust(name_w)}  {str(m.session_count).rjust(count_w)}")
+    for model, count in rows:
+        print(f"  {model.ljust(name_w)}  {count.rjust(count_w)}")
     extra = len(report.by_model) - len(top)
     if extra > 0:
         print(f"  --- {extra} more")
@@ -2378,7 +2395,7 @@ def _print_diff(report: DiffReport) -> None:
     span_label = _span_seconds_label(report.span_seconds)
     project_label = report.project if report.project is not None else "all"
     sdk_label = "included" if report.include_sdk else "excluded"
-    print(f"convo diff (span={span_label}, project={project_label}, sdk={sdk_label})")
+    _print_escaped(f"convo diff (span={span_label}, project={project_label}, sdk={sdk_label})")
     print(f"  current   [{report.current.lower}, {report.current.upper})")
     print(f"  previous  [{report.previous.lower}, {report.previous.upper})")
     print()
@@ -2611,12 +2628,15 @@ def _projects_command(args: argparse.Namespace, db_path: Path) -> int:
         print(f"convo projects -- {len(items)} project{'s' if len(items) != 1 else ''}")
         if not items:
             return 0
-        path_w = max(len("project"), *(len(r.path) for r in items))
+        rows = [
+            (escape_control_chars(r.path), r.sessions, escape_control_chars(r.last_seen or ""))
+            for r in items
+        ]
+        path_w = max(len("project"), *(len(path) for path, _, _ in rows))
         print(f"{'project'.ljust(path_w)}  {'sessions':>8}  last_seen")
         print(f"{'-' * path_w}  {'-' * 8}  {'-' * 24}")
-        for r in items:
-            last = r.last_seen or ""
-            print(f"{r.path.ljust(path_w)}  {r.sessions:>8}  {last}")
+        for path, sessions, last in rows:
+            print(f"{path.ljust(path_w)}  {sessions:>8}  {last}")
     return 0
 
 
@@ -2641,12 +2661,15 @@ def _tools_command(args: argparse.Namespace, db_path: Path) -> int:
         print(f"convo tools -- {len(items)} tool{'s' if len(items) != 1 else ''}")
         if not items:
             return 0
-        name_w = max(len("tool"), *(len(r.name) for r in items))
+        rows = [
+            (escape_control_chars(r.name), r.calls, escape_control_chars(r.last_seen or ""))
+            for r in items
+        ]
+        name_w = max(len("tool"), *(len(name) for name, _, _ in rows))
         print(f"{'tool'.ljust(name_w)}  {'calls':>8}  last_seen")
         print(f"{'-' * name_w}  {'-' * 8}  {'-' * 24}")
-        for r in items:
-            last = r.last_seen or ""
-            print(f"{r.name.ljust(name_w)}  {r.calls:>8}  {last}")
+        for name, calls, last in rows:
+            print(f"{name.ljust(name_w)}  {calls:>8}  {last}")
     return 0
 
 
@@ -2692,21 +2715,29 @@ def _sessions_command(args: argparse.Namespace, db_path: Path) -> int:
         print(f"convo sessions -- {len(items)} session{'s' if len(items) != 1 else ''}")
         if not items:
             return 0
+        # Ids are transcript file names; the rest comes from the transcript.
+        rows = [
+            (
+                escape_control_chars(r.id),
+                escape_control_chars(r.project_path or ""),
+                r.message_count,
+                escape_control_chars(r.entrypoint or ""),
+                escape_control_chars(r.started_at or ""),
+            )
+            for r in items
+        ]
         # A session UUID is 36 characters; a subagent's `<agent-id>.<uuid>` is longer.
-        id_w = max(36, *(len(r.id) for r in items))
-        proj_w = max(len("project"), *(len(r.project_path or "") for r in items))
-        entry_w = max(len("entry"), *(len(r.entrypoint or "") for r in items))
+        id_w = max(36, *(len(row[0]) for row in rows))
+        proj_w = max(len("project"), *(len(row[1]) for row in rows))
+        entry_w = max(len("entry"), *(len(row[3]) for row in rows))
         print(
             f"{'id'.ljust(id_w)}  {'project'.ljust(proj_w)}  {'msgs':>5}  "
             f"{'entry'.ljust(entry_w)}  started_at"
         )
         print(f"{'-' * id_w}  {'-' * proj_w}  {'-' * 5}  {'-' * entry_w}  {'-' * 24}")
-        for r in items:
-            proj = r.project_path or ""
-            started = r.started_at or ""
-            entry = r.entrypoint or ""
+        for sid, proj, msgs, entry, started in rows:
             print(
-                f"{r.id.ljust(id_w)}  {proj.ljust(proj_w)}  {r.message_count:>5}  "
+                f"{sid.ljust(id_w)}  {proj.ljust(proj_w)}  {msgs:>5}  "
                 f"{entry.ljust(entry_w)}  {started}"
             )
     return 0
@@ -2911,14 +2942,15 @@ def _print_tag_sdk(
 ) -> None:
     dry = status == "dry_run"
     c = plan.criteria
-    print(f"convo tag-sdk (project={plan.project or 'all'}{', dry run' if dry else ''})")
+    # The project, entrypoints and session ids come from transcripts and their file names.
+    _print_escaped(f"convo tag-sdk (project={plan.project or 'all'}{', dry run' if dry else ''})")
     by_entry = ", ".join(f"{k} {v}" for k, v in _entrypoint_counts(plan).items()) or "none found"
-    print(
+    _print_escaped(
         f"from transcripts on disk: {len(plan.from_files)} of {plan.files_checked} "
         f"unresolved sessions with a file ({by_entry})"
     )
     if plan.from_files:
-        print(f"  sample: {', '.join(_sample(sorted(plan.from_files)))}")
+        _print_escaped(f"  sample: {', '.join(_sample(sorted(plan.from_files)))}")
     if plan.project is None:
         print("heuristic: skipped (pass --project to tag templated runs whose transcript is gone)")
     else:
@@ -2929,7 +2961,7 @@ def _print_tag_sdk(
         )
         for g in plan.templates:
             print(f"  {g.prefix!r}  {len(g.session_ids)} sessions")
-            print(f"    sample: {', '.join(_sample(list(g.session_ids)))}")
+            _print_escaped(f"    sample: {', '.join(_sample(list(g.session_ids)))}")
         if not plan.templates:
             print("  (none)")
         for g in plan.skipped_cli_templates:
@@ -2941,5 +2973,5 @@ def _print_tag_sdk(
     elif status == "nothing_to_tag":
         print("nothing to change; no snapshot written")
     else:
-        print(f"snapshot written: {backup_path}")
+        _print_escaped(f"snapshot written: {backup_path}")
         print(f"updated {updated} sessions")

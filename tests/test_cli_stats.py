@@ -10,7 +10,16 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import ESC_COMMAND, seed_escaped_command, seed_message, seed_source_file
+from tests._seed import (
+    ESC_COMMAND,
+    ESC_FILE,
+    ESC_MODEL,
+    ESC_TOOL,
+    seed_escaped_command,
+    seed_guard_decision,
+    seed_message,
+    seed_source_file,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -278,3 +287,84 @@ def test_stats_commands_json_keeps_terminal_escapes_raw(
     assert "\x1b" not in out  # json.dumps escapes it as \u001b
     body = json.loads(out)["stats"]
     assert body["top_commands"] == [{"command": ESC_COMMAND, "count": 1}]
+
+
+@pytest.mark.parametrize(
+    ("family", "escaped"),
+    [
+        ("tools", "Bash\\x1b[2J"),
+        ("files", "/data/esc\\x1b[2J.jsonl"),
+        ("model", "opus\\x1b]0;pwned\\x07"),
+    ],
+)
+def test_stats_prose_shows_terminal_escapes_in_names_as_text(
+    family: str,
+    escaped: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["stats", family]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert f"\n  {escaped}  " in out
+    # The name column is as wide as the escaped text, not the raw text.
+    assert f"\n  {'-' * len(escaped)}  " in out
+
+
+@pytest.mark.parametrize(
+    ("family", "key", "field", "raw"),
+    [
+        ("tools", "top_by_frequency", "name", ESC_TOOL),
+        ("tools", "error_rates", "name", ESC_TOOL),
+        ("files", "top_files", "path", ESC_FILE),
+        ("model", "by_model", "model", ESC_MODEL),
+    ],
+)
+def test_stats_json_keeps_terminal_escapes_in_names_raw(
+    family: str,
+    key: str,
+    field: str,
+    raw: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["stats", family, "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    (row,) = json.loads(out)["stats"][key]
+    assert row[field] == raw
+
+
+_ESC_HOOK = "guard\x1b[2J.bash"
+
+
+def test_stats_hooks_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    with Database(live) as db:
+        seed_guard_decision(db, seed_source_file(db, path="/data/guard.jsonl"), hook_id=_ESC_HOOK)
+
+    assert main(["stats", "hooks"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    escaped = "guard\\x1b[2J.bash"
+    assert f"\n  {escaped}  " in out
+    assert f"\n  {'-' * len(escaped)}  " in out
+
+    assert main(["stats", "hooks", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["stats"]["top_by_hook"][0]["hook_id"] == _ESC_HOOK

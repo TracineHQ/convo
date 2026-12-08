@@ -9,7 +9,7 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import seed_full_chain
+from tests._seed import ESC_PROJECT, seed_escaped_command, seed_full_chain
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -147,3 +147,34 @@ def test_info_json_error_emits_envelope_on_stdout(
     assert payload["schema_version"] == 2  # v2 envelope
     assert isinstance(payload["error"]["message"], str)
     assert payload["error"]["message"]
+
+
+def test_info_prose_shows_terminal_escapes_in_projects_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["info"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\n       1  /proj/\\x1b[8m/esc\n" in out
+
+
+def test_info_json_keeps_terminal_escapes_in_projects_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["info", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    (project,) = json.loads(out)["info"]["top_projects"]
+    assert project["project_path"] == ESC_PROJECT

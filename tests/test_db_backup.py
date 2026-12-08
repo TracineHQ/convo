@@ -11,11 +11,15 @@ import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 
 from convo.db import Database, _link_unsupported
 from tests._seed import seed_source_file
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 _POSIX_ONLY = pytest.mark.skipif(
     sys.platform == "win32",
@@ -148,6 +152,43 @@ def test_backup_writes_in_a_private_temp_dir_and_links_a_0600_snapshot(
     assert _mode(dest) == 0o600
     assert _leftovers(tmp_path) == []
     with Database(dest) as copy:
+        assert copy.conn is not None
+        assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        rows = copy.conn.execute("SELECT path FROM source_files").fetchall()
+        assert [r[0] for r in rows] == ["/seed/a.jsonl"]
+
+
+def test_backup_never_vacuums_into_a_path_that_exists(
+    db: Database,
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    # Apple's system SQLite refuses VACUUM INTO an existing file, even an empty
+    # one, and macOS CI runs only on main. Other SQLite builds accept an empty
+    # file, so on every platform this checks the target the real connection gets.
+    seed_source_file(db, path="/seed/a.jsonl")
+    real = db.conn
+    assert real is not None
+    targets: list[tuple[Path, bool]] = []
+
+    def execute(sql: str, parameters: tuple[str, ...] = ()) -> sqlite3.Cursor:
+        if sql.startswith("VACUUM INTO"):
+            target = Path(parameters[0])
+            targets.append((target, os.path.lexists(target)))
+        return real.execute(sql, parameters)
+
+    wrapper = mocker.create_autospec(sqlite3.Connection, spec_set=True, instance=True)
+    wrapper.execute.side_effect = execute
+    db.conn = wrapper
+    try:
+        snap = db.backup_snapshot(tmp_path / "snaps")
+    finally:
+        db.conn = real
+
+    assert len(targets) == 1, targets
+    target, existed = targets[0]
+    assert not existed, f"VACUUM INTO ran on a path that already existed: {target}"
+    with Database(snap) as copy:
         assert copy.conn is not None
         assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         rows = copy.conn.execute("SELECT path FROM source_files").fetchall()

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from pathlib import Path
+
+from tests.conftest import CONVO_ENV_VARS
 
 
 def test_seeded_db_counts(seeded_db_path: str) -> None:
@@ -48,3 +52,14 @@ def test_seeded_long_session_has_60_messages(
         conn.close()
 
     assert n >= 60
+
+
+def test_conftest_clears_every_convo_env_var_the_source_names() -> None:
+    """A new CONVO_* setting in src/convo must join the list conftest clears."""
+    src = Path(__file__).resolve().parents[1] / "src" / "convo"
+    named = {
+        match
+        for path in src.rglob("*.py")
+        for match in re.findall(r"\bCONVO_[A-Z_]+\b", path.read_text(encoding="utf-8"))
+    }
+    assert named == set(CONVO_ENV_VARS)

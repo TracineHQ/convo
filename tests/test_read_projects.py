@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import json
 import subprocess
+from typing import TYPE_CHECKING
+
+from convo.cli import main
+from tests._seed import ESC_PROJECT, seed_escaped_command
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
 
 
 def test_projects_lists_distinct(seeded_db_path: str) -> None:
@@ -38,3 +47,37 @@ def test_projects_sorted_by_recency(seeded_db_path: str) -> None:
     items = data.get("projects", {}).get("items") if "projects" in data else data.get("items", [])
     last_seens = [item["last_seen"] for item in items if item["last_seen"]]
     assert last_seens == sorted(last_seens, reverse=True)
+
+
+def test_projects_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["projects"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    escaped = "/proj/\\x1b[8m/esc"
+    assert f"\n{escaped}  " in out
+    # The project column is as wide as the escaped text, not the raw text.
+    assert f"\n{'-' * len(escaped)}  " in out
+
+
+def test_projects_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["projects", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    (item,) = json.loads(out)["projects"]["items"]
+    assert item["path"] == ESC_PROJECT

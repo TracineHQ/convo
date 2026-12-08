@@ -10,7 +10,17 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import seed_message, seed_source_file
+from tests._seed import (
+    ESC_COMMAND,
+    ESC_FILE,
+    ESC_MODEL,
+    ESC_PROJECT,
+    ESC_TOOL,
+    seed_escaped_command,
+    seed_message,
+    seed_session,
+    seed_source_file,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,3 +185,120 @@ def test_summary_ambiguous_project_returns_error(seeded_db_path: str) -> None:
     )
     assert proc.returncode != 0
     assert "ambiguous" in (proc.stdout + proc.stderr).lower()
+
+
+def test_summary_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "build \\x1b]0;pwned\\x07\\x1b[2J now" in out
+
+
+def test_summary_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    commands = json.loads(out)["summary"]["commands"]
+    assert commands["top_commands"] == [{"command": ESC_COMMAND, "count": 1}]
+
+
+def test_summary_prose_shows_terminal_escapes_in_project_and_names_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary", "--project", "esc"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "project=/proj/\\x1b[8m/esc," in out
+    # Tool, file and model columns are as wide as the escaped text.
+    for escaped in ("Bash\\x1b[2J", "/data/esc\\x1b[2J.jsonl", "opus\\x1b]0;pwned\\x07"):
+        assert f"\n  {escaped}  " in out
+        assert f"\n  {'-' * len(escaped)}  " in out
+
+
+def test_summary_json_keeps_terminal_escapes_in_project_and_names_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary", "--project", "esc", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    body = json.loads(out)["summary"]
+    assert body["project"] == ESC_PROJECT
+    assert body["tools"]["top_by_frequency"][0]["name"] == ESC_TOOL
+    assert body["files"]["top_files"][0]["path"] == ESC_FILE
+    assert body["model"]["by_model"][0]["model"] == ESC_MODEL
+
+
+_ESC_OTHER = "/other/\x1b[8m/esc"
+
+
+def _seed_second_esc_project(live: Path) -> None:
+    """Add a session in a second project whose basename is also `esc`."""
+    with Database(live) as db:
+        sfid = seed_source_file(db, path="/data/other.jsonl")
+        seed_session(db, sfid, sid="s2", project_path=_ESC_OTHER)
+
+
+def test_ambiguous_project_error_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+    _seed_second_esc_project(live)
+
+    assert main(["summary", "--project", "esc"]) == 1
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "is ambiguous; candidates: " in err
+    assert "/proj/\\x1b[8m/esc" in err
+    assert "/other/\\x1b[8m/esc" in err
+
+
+def test_ambiguous_project_error_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+    _seed_second_esc_project(live)
+
+    assert main(["summary", "--project", "esc", "--json"]) == 1
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    message = json.loads(out)["error"]["message"]
+    assert ESC_PROJECT in message
+    assert _ESC_OTHER in message

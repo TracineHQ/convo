@@ -1,5 +1,7 @@
 [build-system]
-requires = ["hatchling"]
+# 1.26 is the first hatchling that reads license-files as a list. Release builds
+# pin exact versions with hashes in .github/build-constraints.txt.
+requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
@@ -27,6 +29,8 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Debuggers",
     "Topic :: System :: Logging",
@@ -53,15 +57,15 @@ Issues = "https://github.com/TracineHQ/convo/issues"
 [project.scripts]
 convo = "convo.cli:main"
 
+[tool.uv]
+# Skip releases younger than 7 days, a supply-chain cooldown. CONTRIBUTING.md
+# says how to exempt a fresh security fix.
+exclude-newer = "7 days"
+# 0.11.8 is the first uv that drops an exemption from uv.lock when it is removed.
+required-version = ">=0.11.8"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/convo"]
-
-# Explicit mapping for SQL migration files. Hatchling does not include
-# non-Python data files inside packages by default; force-include guarantees
-# they ship in the wheel. When you add 0002_*.sql, append it here.
-[tool.hatch.build.targets.wheel.force-include]
-"src/convo/migrations/0001_init.sql" = "convo/migrations/0001_init.sql"
-"src/convo/migrations/0002_guard_decisions.sql" = "convo/migrations/0002_guard_decisions.sql"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -86,7 +90,6 @@ show_missing = true
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["bench/results"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -113,6 +116,9 @@ ignore = [
     "TD002", "TD003", "FIX002",
     # `typing.Self` rules conflict with explicit annotations we prefer.
     "PYI034",
+    # Per-file license headers, as guard carries, are deferred until the copyright
+    # holder is settled; the root LICENSE covers every file until then.
+    "CPY001",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -124,14 +130,11 @@ ignore = [
     "PLR2004",
     # Allow private member access in tests.
     "SLF001",
-    # Test seed helpers commonly take many keyword args.
-    "PLR0913",
+    # Test seed helpers commonly take many keyword args, and pytest binds fixtures
+    # and parametrize values by name: a test's argument count is not an API.
+    "PLR0913", "PLR0917",
     # /tmp paths in tests are data fixtures, not real filesystem targets.
     "S108",
-]
-"bench/**" = [
-    # Bench scripts are exploratory; relax the rules we apply to library code.
-    "D", "ANN", "PLR2004", "T201",
 ]
 "scripts/**" = [
     # `scripts/` is intentionally not a package, uses stdout, and is minimal.

@@ -1,7 +1,9 @@
 """Typed record dataclasses yielded by the JSONL line parser.
 
 The `IntakeRecord` union covers every top-level `type` value seen in Claude
-Code session JSONLs.
+Code session JSONLs. `user` and `assistant` records get their own classes. The
+other known types, which the mapper drops, share `OtherRecord`, and any type
+the parser does not know becomes an `UnknownRecord`.
 Block dataclasses (`ToolUseBlock`, `ToolResultBlock`, `TextBlock`,
 `ThinkingBlock`) live inside `UserMessage.blocks` / `AssistantMessage.blocks`;
 they are not part of the top-level union because they are not first-class JSONL
@@ -29,10 +31,9 @@ class TextBlock:
 
 @dataclass(frozen=True, slots=True)
 class ThinkingBlock:
-    """`thinking` content block (extended-thinking output, opaque signature)."""
+    """`thinking` content block (extended-thinking output)."""
 
     thinking: str
-    signature: str | None
     raw: dict[str, Any] = field(default_factory=dict)
     kind: Literal["thinking"] = "thinking"
 
@@ -94,72 +95,25 @@ class AssistantMessage:
     session_id: str
     timestamp: str
     model: str | None
-    request_id: str | None
-    message_id: str | None
     blocks: tuple[MessageBlock, ...]
     raw: dict[str, Any] = field(default_factory=dict)
     kind: Literal["assistant"] = "assistant"
 
 
 @dataclass(frozen=True, slots=True)
-class Attachment:
-    """Top-level `type=attachment` record. Open-ended `attachment.type` subtypes."""
+class OtherRecord:
+    """A known top-level record that the mapper drops.
 
-    uuid: str
-    parent_uuid: str | None
-    session_id: str
-    timestamp: str
-    subtype: str
-    payload: dict[str, Any]
+    Covers `attachment`, `queue-operation`, `system`, `last-prompt` and
+    `file-history-snapshot`. `timestamp` feeds the session's start and end:
+    it is the line's `timestamp` (as a str) for the first three types and
+    None for the last two.
+    """
+
+    type_: str
+    timestamp: str | None
     raw: dict[str, Any] = field(default_factory=dict)
-    kind: Literal["attachment"] = "attachment"
-
-
-@dataclass(frozen=True, slots=True)
-class QueueOperation:
-    """Top-level `type=queue-operation` record (drop candidate)."""
-
-    session_id: str
-    timestamp: str
-    operation: str
-    content: str | None
-    raw: dict[str, Any] = field(default_factory=dict)
-    kind: Literal["queue-operation"] = "queue-operation"
-
-
-@dataclass(frozen=True, slots=True)
-class LastPrompt:
-    """Top-level `type=last-prompt` record (drop candidate; duplicates last user record)."""
-
-    session_id: str
-    last_prompt: str
-    raw: dict[str, Any] = field(default_factory=dict)
-    kind: Literal["last-prompt"] = "last-prompt"
-
-
-@dataclass(frozen=True, slots=True)
-class SystemRecord:
-    """Top-level `type=system` record (drop candidate; harness telemetry)."""
-
-    uuid: str
-    parent_uuid: str | None
-    session_id: str
-    timestamp: str
-    subtype: str
-    content: str | None
-    raw: dict[str, Any] = field(default_factory=dict)
-    kind: Literal["system"] = "system"
-
-
-@dataclass(frozen=True, slots=True)
-class FileHistorySnapshot:
-    """Top-level `type=file-history-snapshot` record (drop candidate; harness undo state)."""
-
-    message_id: str
-    snapshot: dict[str, Any]
-    is_snapshot_update: bool
-    raw: dict[str, Any] = field(default_factory=dict)
-    kind: Literal["file-history-snapshot"] = "file-history-snapshot"
+    kind: Literal["other"] = "other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,13 +125,4 @@ class UnknownRecord:
     kind: Literal["unknown"] = "unknown"
 
 
-type IntakeRecord = (
-    UserMessage
-    | AssistantMessage
-    | Attachment
-    | QueueOperation
-    | LastPrompt
-    | SystemRecord
-    | FileHistorySnapshot
-    | UnknownRecord
-)
+type IntakeRecord = UserMessage | AssistantMessage | OtherRecord | UnknownRecord

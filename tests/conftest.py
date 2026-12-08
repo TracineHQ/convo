@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -15,6 +16,19 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+# Every CONVO_* variable that src/convo reads and that changes where it reads or
+# writes. A developer shell that exports one would otherwise steer tests away from
+# their tmp_path files. Tests that need one set it themselves with monkeypatch.
+CONVO_ENV_VARS = ("CONVO_DB", "CONVO_BACKUP_DIR")
+
+
+@pytest.fixture(autouse=True)
+def _clear_convo_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every test without the caller's CONVO_* settings."""
+    for name in CONVO_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     return tmp_path / "convo.db"
@@ -24,6 +38,16 @@ def db_path(tmp_path: Path) -> Path:
 def db(db_path: Path) -> Iterator[Database]:
     with Database(db_path) as database:
         yield database
+
+
+@pytest.fixture
+def umask_022() -> Iterator[None]:
+    """Run the test under the common 0o022 umask, where new files default to 0o644."""
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 def _ts(offset: timedelta) -> str:

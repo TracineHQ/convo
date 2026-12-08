@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -38,6 +39,8 @@ _SID = "5e551011-0000-4000-8000-0000000000aa"
 _HOOKS_JSON = Path(__file__).resolve().parent.parent / "hooks" / "hooks.json"
 # Claude Code's default SessionEnd budget; plugin hook timeouts do not raise it.
 _SESSION_END_BUDGET_S = 1.5
+# A run that must not wait for the writer lock returns well inside this.
+_NO_WAIT_BUDGET_S = 1.0
 
 
 def _payload(**overrides: object) -> str:
@@ -548,6 +551,15 @@ def test_plugin_hook_is_a_no_op_without_convo_on_path(tmp_path: Path) -> None:
     assert _run_plugin_hook(tmp_path, hook_rc=None) == []
 
 
+@_POSIX_SHELL
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("event", ["SessionEnd", "PreCompact"])
+def test_plugin_hook_creates_its_error_log_owner_only(tmp_path: Path, event: str) -> None:
+    _run_plugin_hook(tmp_path, hook_rc=2, event=event)
+    errors = tmp_path / ".claude" / "convo-hook-errors.log"
+    assert stat.S_IMODE(errors.stat().st_mode) == 0o600
+
+
 # --- index flags the hook relies on ------------------------------------------
 
 
@@ -647,7 +659,10 @@ def test_hook_run_exits_when_another_run_is_already_waiting(
     try:
         start = time.monotonic()
         assert _hook_run(held_lock, _two_sessions(tmp_path)) == 0
-        assert time.monotonic() - start < 1.0
+        elapsed = time.monotonic() - start
+        assert elapsed < _NO_WAIT_BUDGET_S, (
+            f"hook run behind a waiter took {elapsed:.3f}s, budget {_NO_WAIT_BUDGET_S}s"
+        )
     finally:
         waiter.release()
     assert "queued behind an existing waiter" in capsys.readouterr().err
@@ -846,7 +861,9 @@ def test_hook_returns_fast_and_indexes_in_the_background(tmp_path: Path) -> None
     body = json.loads(proc.stdout)["hook"]
     assert body["status"] == "spawned"
     assert body["log_path"] == str(log_path)
-    assert elapsed < _SESSION_END_BUDGET_S, f"hook took {elapsed:.2f}s"
+    assert elapsed < _SESSION_END_BUDGET_S, (
+        f"session-end hook took {elapsed:.3f}s, budget {_SESSION_END_BUDGET_S}s"
+    )
     if sys.platform != "win32":
         # The index run is its own session leader, outside the hook's process group.
         assert os.getsid(body["pid"]) == body["pid"]
@@ -1036,7 +1053,10 @@ def test_worker_no_wait_run_gives_up_while_another_writer_holds_the_lock(
 
     start = time.monotonic()
     assert hook_worker.main([str(held_lock), _SID, "--no-wait"]) == 0
-    assert time.monotonic() - start < 1.0
+    elapsed = time.monotonic() - start
+    assert elapsed < _NO_WAIT_BUDGET_S, (
+        f"no-wait worker took {elapsed:.3f}s, budget {_NO_WAIT_BUDGET_S}s"
+    )
 
     out = capsys.readouterr()
     assert "another convo writer is running" in out.out
@@ -1133,7 +1153,10 @@ def test_pre_compact_hook_indexes_in_the_background_and_does_not_queue(tmp_path:
     try:
         start = time.monotonic()
         body = _run_hook(db_path, _SID, env, event="pre-compact")
-        assert time.monotonic() - start < _SESSION_END_BUDGET_S
+        elapsed = time.monotonic() - start
+        assert elapsed < _SESSION_END_BUDGET_S, (
+            f"pre-compact hook took {elapsed:.3f}s, budget {_SESSION_END_BUDGET_S}s"
+        )
         assert body["event"] == "pre-compact"
         assert body["status"] == "spawned"
         assert _wait_for(lambda: "nothing indexed" in log_text(), timeout=60), log_text()

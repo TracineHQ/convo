@@ -11,7 +11,13 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import seed_message, seed_source_file
+from tests._seed import (
+    ESC_COMMAND,
+    ESC_PROJECT,
+    seed_escaped_command,
+    seed_message,
+    seed_source_file,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -211,3 +217,70 @@ def test_diff_ambiguous_project_returns_error(seeded_db_path: str) -> None:
     )
     assert proc.returncode != 0
     assert "ambiguous" in (proc.stdout + proc.stderr).lower()
+
+
+def test_diff_prose_shows_terminal_escapes_in_first_messages_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live, timestamp=_ts(timedelta(days=3)))
+
+    assert main(["diff"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    escaped = "build \\x1b]0;pwned\\x07\\x1b[2J now"
+    assert f"\n  {escaped}  " in out
+    # The name column is as wide as the escaped text, not the raw text.
+    assert f"\n  {'-' * len(escaped)}  " in out
+
+
+def test_diff_json_keeps_terminal_escapes_in_first_messages_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live, timestamp=_ts(timedelta(days=3)))
+
+    assert main(["diff", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    body = json.loads(out)["diff"]
+    assert body["current"]["commands_top"] == {ESC_COMMAND: 1}
+    assert list(body["deltas"]["commands_top"]) == [ESC_COMMAND]
+
+
+def test_diff_prose_shows_terminal_escapes_in_project_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live, timestamp=_ts(timedelta(days=3)))
+
+    assert main(["diff", "--project", "esc"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    header = out.splitlines()[0]
+    assert header.endswith(", project=/proj/\\x1b[8m/esc, sdk=excluded)")
+
+
+def test_diff_json_keeps_terminal_escapes_in_project_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live, timestamp=_ts(timedelta(days=3)))
+
+    assert main(["diff", "--project", "esc", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    assert json.loads(out)["diff"]["project"] == ESC_PROJECT

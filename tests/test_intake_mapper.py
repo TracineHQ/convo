@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
 from convo.intake.mapper import INSERT_SQL, map_record
 from convo.intake.records import (
     AssistantMessage,
-    Attachment,
-    FileHistorySnapshot,
-    LastPrompt,
-    QueueOperation,
-    SystemRecord,
+    OtherRecord,
     TextBlock,
     ThinkingBlock,
     ToolResultBlock,
@@ -83,8 +81,6 @@ def _assistant(
         session_id=_SID,
         timestamp=_NOW,
         model="claude-haiku-4-5",
-        request_id="req_1",
-        message_id="msg_1",
         blocks=blocks,  # type: ignore[arg-type]
         raw={"type": "assistant", "uuid": uuid},
     )
@@ -101,7 +97,6 @@ def _collect(
         map_record(
             rec,
             session_id=_SID,
-            source_file_id=1,
             seq_counter=counter,
             existing_message_ids=message_ids,
             existing_tool_call_ids=tool_call_ids,
@@ -200,7 +195,7 @@ def test_assistant_thinking_text_tool_use_concatenates_content() -> None:
     counter = _fresh_counter()
     rec = _assistant(
         blocks=(
-            ThinkingBlock(thinking="reasoning", signature="sig"),
+            ThinkingBlock(thinking="reasoning"),
             TextBlock(text="answer"),
             ToolUseBlock(id="toolu_y", name="Read", input={"path": "/a"}),
         ),
@@ -266,62 +261,21 @@ def test_synthesizes_tool_call_id_when_block_id_blank() -> None:
     assert len(tc_id) == 36
 
 
-def test_drop_attachment_yields_nothing() -> None:
+@pytest.mark.parametrize(
+    ("type_", "timestamp"),
+    [
+        ("attachment", _NOW),
+        ("queue-operation", _NOW),
+        ("system", _NOW),
+        ("last-prompt", None),
+        ("file-history-snapshot", None),
+    ],
+)
+def test_drop_other_record(type_: str, timestamp: str | None) -> None:
     counter = _fresh_counter()
-    rec = Attachment(
-        uuid="att-1",
-        parent_uuid=None,
-        session_id=_SID,
-        timestamp=_NOW,
-        subtype="hook_success",
-        payload={},
-        raw={"type": "attachment"},
-    )
+    rec = OtherRecord(type_=type_, timestamp=timestamp, raw={"type": type_})
     assert _collect(rec, counter) == []
     assert counter == {"messages": 0, "tool_calls": 0}
-
-
-def test_drop_queue_operation() -> None:
-    counter = _fresh_counter()
-    rec = QueueOperation(
-        session_id=_SID,
-        timestamp=_NOW,
-        operation="enqueue",
-        content="x",
-        raw={"type": "queue-operation"},
-    )
-    assert _collect(rec, counter) == []
-
-
-def test_drop_last_prompt() -> None:
-    counter = _fresh_counter()
-    rec = LastPrompt(session_id=_SID, last_prompt="x", raw={"type": "last-prompt"})
-    assert _collect(rec, counter) == []
-
-
-def test_drop_system_record() -> None:
-    counter = _fresh_counter()
-    rec = SystemRecord(
-        uuid="sys-1",
-        parent_uuid=None,
-        session_id=_SID,
-        timestamp=_NOW,
-        subtype="local_command",
-        content=None,
-        raw={"type": "system"},
-    )
-    assert _collect(rec, counter) == []
-
-
-def test_drop_file_history_snapshot() -> None:
-    counter = _fresh_counter()
-    rec = FileHistorySnapshot(
-        message_id="m-1",
-        snapshot={},
-        is_snapshot_update=False,
-        raw={"type": "file-history-snapshot"},
-    )
-    assert _collect(rec, counter) == []
 
 
 def test_drop_unknown_record() -> None:
@@ -420,7 +374,6 @@ def test_round_trip_inserts_and_selects(db: Database) -> None:
         for table, row in map_record(
             rec,
             session_id=_SID,
-            source_file_id=sfid,
             seq_counter=counter,
             existing_message_ids=msg_ids,
             existing_tool_call_ids=tc_ids,

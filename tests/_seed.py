@@ -10,11 +10,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from convo.db import Database
-
+from convo.db import Database
 
 _NOW = "2026-04-29T00:00:00Z"
 
@@ -37,11 +34,13 @@ def seed_session(
     sid: str = "s1",
     project_path: str | None = None,
     started_at: str | None = None,
+    model: str | None = None,
 ) -> str:
     assert db.conn is not None
     db.conn.execute(
-        "INSERT INTO sessions(id, source_file_id, project_path, started_at) VALUES (?, ?, ?, ?)",
-        (sid, source_file_id, project_path, started_at),
+        "INSERT INTO sessions(id, source_file_id, project_path, started_at, model) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (sid, source_file_id, project_path, started_at, model),
     )
     db.conn.commit()
     return sid
@@ -164,6 +163,31 @@ def seed_full_chain(
     tcid = seed_tool_call(db, mid, sid, name=tool_name, input_json=tool_input_json)
     seed_tool_result(db, tcid, output_text=tool_output_text)
     return sfid, sid, mid, tcid
+
+
+# A first user message that sets the window title, rings the bell and clears
+# the screen if printed raw.
+ESC_COMMAND = "build \x1b]0;pwned\x07\x1b[2J now"
+# A transcript path, project path, model and tool name that hide text, clear the
+# screen or set the window title if printed raw. The project's basename is `esc`.
+ESC_FILE = "/data/esc\x1b[2J.jsonl"
+ESC_PROJECT = "/proj/\x1b[8m/esc"
+ESC_MODEL = "opus\x1b]0;pwned\x07"
+ESC_TOOL = "Bash\x1b[2J"
+
+
+def seed_escaped_command(path: Path, *, timestamp: str | None = None) -> None:
+    """Create a DB at `path` with one session whose first user message is ESC_COMMAND.
+
+    The session's transcript path, project path and model are ESC_FILE,
+    ESC_PROJECT and ESC_MODEL, and the message has one tool call named ESC_TOOL.
+    `timestamp` dates the message, for commands that window by it (`convo diff`).
+    """
+    with Database(path) as db:
+        sfid = seed_source_file(db, path=ESC_FILE)
+        seed_session(db, sfid, project_path=ESC_PROJECT, model=ESC_MODEL)
+        seed_message(db, "s1", mid="m1", content=ESC_COMMAND, timestamp=timestamp)
+        seed_tool_call(db, "m1", "s1", name=ESC_TOOL)
 
 
 _MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "src" / "convo" / "migrations"

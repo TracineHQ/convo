@@ -250,12 +250,28 @@ def test_search_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--json" in out
 
 
-def test_search_help_examples_avoid_deprecated_json(capsys: pytest.CaptureFixture[str]) -> None:
+def test_search_help_examples_use_format_json(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main(["search", "--help"])
     examples = capsys.readouterr().out.split("Examples:")[1]
     assert "--format json" in examples
     assert "--json" not in examples
+
+
+def test_search_json_is_a_plain_alias(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--json` is the flag every JSON-capable command takes, so search keeps it."""
+    with pytest.raises(SystemExit):
+        main(["search", "--help"])
+    assert "deprecated" not in capsys.readouterr().out.lower()
+    db = str(tmp_path / "convo.db")
+    assert main(["--db", db, "search", "kafka", "--json"]) == 0
+    via_json = capsys.readouterr()
+    assert main(["--db", db, "search", "kafka", "--format", "json"]) == 0
+    assert via_json.out == capsys.readouterr().out
+    assert via_json.err == ""
 
 
 def test_search_since_accepts_an_iso_date(
@@ -505,3 +521,60 @@ def test_span_to_str_thirty_days() -> None:
 
 def test_span_to_str_one_year() -> None:
     assert _span_to_str(timedelta(days=365)) == "1y"
+
+
+_ESCAPES = "\x1b]0;pwned\x07\x1b[2J"
+
+
+def _populate_with_escapes(path: Path) -> None:
+    with Database(path) as db:
+        assert db.conn is not None
+        db.conn.execute(
+            "INSERT INTO source_files(id, path, size, mtime_ns, last_indexed_at) "
+            "VALUES (1, '/data/esc.jsonl', 0, 0, ?)",
+            (_ts(timedelta(0)),),
+        )
+        db.conn.execute(
+            "INSERT INTO sessions(id, source_file_id, project_path) VALUES ('s1', 1, '/work/esc')",
+        )
+        db.conn.execute(
+            "INSERT INTO messages(id, session_id, role, seq, timestamp, content, raw_json) "
+            "VALUES ('m1', 's1', 'user', 0, ?, ?, '{}')",
+            (_ts(timedelta(0)), f"kafka {_ESCAPES} done"),
+        )
+        db.conn.commit()
+
+
+def test_search_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["search", "kafka"]) == 0
+    out = capsys.readouterr().out
+
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "[kafka] \\x1b]0;pwned\\x07\\x1b[2J done" in out
+
+
+def test_search_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["search", "kafka", "--format", "json"]) == 0
+    out = capsys.readouterr().out
+
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    (hit,) = json.loads(out)["search"]["hits"]
+    assert hit["excerpt"] == f"[kafka] {_ESCAPES} done"
+    assert hit["indices"] == [[1, 6]]

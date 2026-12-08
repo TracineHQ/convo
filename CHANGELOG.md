@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CI tests on Python 3.14 and 3.15, on Linux and Windows like 3.12 and 3.13,
+  and the package lists both in its classifiers. The suite passes on both.
 - `convo tag-sdk [--project P] [--dry-run]` fills in session entrypoints the
   index could not record: from transcripts still on disk, and, with
   `--project`, by tagging templated pipeline runs whose transcript is gone as
@@ -90,9 +92,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`stats tools`, `convo tools`, and those lines of `summary` and `diff`).
   `stats hooks` reads the guard log, not sessions, so the flag does nothing
   there. `convo info` `row_counts` stay the raw table counts.
+- CI and the release build check that every migration is in the built wheel,
+  not only the first. One `ci-ok` check stands for the whole CI workflow.
+  Every `uv sync` in CI and the release uses `--locked`, CI runs on Node 24,
+  and the pre-commit ruff hooks take ruff's version from `uv.lock`. The
+  `just ci` recipe is gone; `just check` runs its checks and vulture.
+- CI runs macOS once per push to main, in its own workflow, instead of on every
+  pull request. A starved macOS runner no longer holds up a merge. Windows
+  stays on pull requests, and the release smoke keeps one macOS cell.
+- Every release job after the build downloads the build's artifact by its ID,
+  so a later job cannot replace the files that get published.
+- Semgrep's test rules now scan `tests/`: a committed `.semgrepignore`
+  replaces semgrep's default ignore list, which skipped it.
+  `pre-commit run --all-files` passes, since the line-ending hook leaves the
+  CRLF `bin/convo.cmd` alone. Tests ignore `CONVO_DB` and `CONVO_BACKUP_DIR`
+  from the caller's shell, and a wall-clock test that runs over its budget
+  prints the time it took and the budget.
+- The release and CI builds pin hatchling and every package it needs to exact
+  versions and sha256 hashes from `.github/build-constraints.txt`
+  (`uv build --build-constraint ... --require-hashes`), so a release is built
+  with the backend the repo names, and a download that does not match fails
+  the build. `[build-system]` now asks for
+  `hatchling>=1.26`, the first release that reads `license-files` as a list;
+  it has no upper bound, so building the sdist yourself still takes any newer
+  hatchling.
 
 ### Fixed
 
+- The GitHub release job no longer runs when the prerelease check fails.
+  Before, it could create a release marked stable with nothing uploaded to
+  PyPI behind it.
 - `convo search` reads each hit's `position` from `message_positions` instead
   of numbering every message in each hit's session on every query. A search
   with hits in a 32k-message session drops from about 120 ms to 7 to 10 ms
@@ -122,7 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   say the plugin needs the CLI and give `pipx install tracine-convo` (the shim
   pointed at a git URL). The README lists all nine slash commands, documents
   `index-guard`, `--db`, `--session`, `--tool-exact` and `--fields`, and shows
-  `--format json` instead of the deprecated `search --json`.
+  `--format json` in the `search` usage line.
 - Slash-command docs for `diff`, `info`, `inspect`, `stats` and `summary` said
   `--format=json`, which those commands reject; they take `--json`.
   `/convo:projects` and `/convo:tools` no longer hint a `--limit` they don't
@@ -131,6 +160,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example uses `--format json`.
 - `LICENSE` is the official Apache 2.0 text again. Sections 6 and 9 had been
   reworded.
+- `convo index` reads at most 64 MiB of a transcript line. A longer line fails
+  its file the way a malformed line does (an error naming the line number,
+  nothing from that file written) instead of being read whole. Prose output of
+  `convo search`, `convo inspect` (with or without `--timeline`), the first
+  user messages in `convo stats commands` and `convo summary`, and the name
+  column of `convo diff` (first user messages, tool and model names) shows
+  control characters from transcripts as visible escapes (ESC prints as
+  `\x1b`), so the transcript text they print can't send escape sequences to
+  the terminal. Tab and newline are kept, search hits keep their `[match]`
+  brackets, and JSON output is unchanged.
+- The rest of the prose output escapes control characters from transcripts
+  and file names the same way: `convo stats` tools, files, model and hooks,
+  the `convo summary` header and its tools, files and model sections, the
+  `convo diff` header, `convo projects`, `convo tools`, `convo sessions`, the
+  top projects in `convo info`, `convo tag-sdk`, the `convo index` and
+  `convo index-guard` file lines, snapshot paths in `convo info`,
+  `convo snapshots`, `backup`, `restore` and `migrate --backup`, and error
+  messages such as an ambiguous `--project`. JSON output is unchanged.
+- A snapshot is written in a private (`0700`) temporary directory beside its
+  destination, made `0600`, then hard-linked into place (moved, on a
+  filesystem without hard links), instead of written at its final path at the
+  umask and tightened afterwards. Directories made for snapshots are `0700`.
+  A file or symlink already at a `convo backup` destination is refused with
+  the usual "already exists" error and left alone. The restore staging file
+  is created `0600` before the snapshot is copied into it; restore refuses a
+  `<db>.restoring` that is not a regular file, and refuses to restore from
+  `<db>.restoring` itself. The plugin hooks run under `umask 077`, so
+  `~/.claude/convo-hook-errors.log` is created `0600`.
+- `convo stats files` and the files section of `convo summary` no longer count
+  a guard log indexed by `convo index-guard` as a transcript file. Without
+  `--since` or `--project`, the totals and the top files list included it.
+- `convo index-guard` says on stderr when it applies pending schema
+  migrations, as `convo index` does. Before, it migrated without a word.
+- `convo info` counts the snapshots `convo snapshots` lists. Before, it also
+  counted any other `convo-*.db` file in the snapshot directory.
+- The hints for rejected flags name only flags and commands convo has.
+  `--no-index` pointed at a `--no-stream` flag, `--by-caller` and `--caller` at
+  a per-caller view of `convo stats commands`, and `--output` at `--format`,
+  which only `search`, `projects`, `tools` and `sessions` take; every command
+  that prints JSON takes `--json`.
+- `convo search --json` is no longer called deprecated in its help, the README
+  or the skill. It is the same flag the other commands take.
+- The `JSON-ENVELOPE.md` zero-hit example shows the suggestion `search`
+  actually prints: kind `split_hyphens`, not `hyphen_split`.
+- `convo sessions` checks `--limit` and `--since` the way `convo search` does:
+  `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
+  message. Before, `--limit -1` listed every session, `--limit 0` listed none,
+  and a bad `--since` exited 1.
 - `convo inspect --full` works on a session with more messages than SQLite
   binds in one statement (32,766 by default). It failed with "too many
   SQL variables"; tool calls are now fetched in chunks of 500 messages.
@@ -141,6 +218,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text. Intake never records tool-call durations, so it always printed
   "(none)". The JSON key `top_by_median_duration` stays, always `[]`, until the
   next envelope `schema_version` bump.
+
+### Documented
+
+- `SECURITY.md` says only the latest release gets security fixes. It named the
+  stale 0.1.x line.
 
 ## [2.1.1] - 2026-10-16
 

@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
 
+from convo.intake import parser
 from convo.intake.parser import IntakeParseError, parse_file, parse_line
 from convo.intake.records import (
     AssistantMessage,
-    Attachment,
-    FileHistorySnapshot,
-    LastPrompt,
-    QueueOperation,
-    SystemRecord,
+    OtherRecord,
     TextBlock,
     ThinkingBlock,
     ToolResultBlock,
@@ -186,8 +184,6 @@ def test_parse_assistant_text_block() -> None:
     assert isinstance(rec, AssistantMessage)
     assert rec.uuid == "a-1"
     assert rec.model == "claude-haiku-4-5-20251001"
-    assert rec.request_id == "req_1"
-    assert rec.message_id == "msg_1"
     assert len(rec.blocks) == 1
     assert isinstance(rec.blocks[0], TextBlock)
     assert rec.blocks[0].text == "hi"
@@ -200,7 +196,6 @@ def test_parse_assistant_mixed_blocks_yields_three() -> None:
     thinking, text, tool_use = rec.blocks
     assert isinstance(thinking, ThinkingBlock)
     assert thinking.thinking == "let me think"
-    assert thinking.signature == "sig"
     assert isinstance(text, TextBlock)
     assert text.text == "answer"
     assert isinstance(tool_use, ToolUseBlock)
@@ -209,89 +204,28 @@ def test_parse_assistant_mixed_blocks_yields_three() -> None:
     assert tool_use.input == {"command": "ls"}
 
 
-def test_parse_attachment() -> None:
-    rec = parse_line(_ATTACHMENT)
-    assert isinstance(rec, Attachment)
-    assert rec.subtype == "hook_success"
-    assert rec.payload["stdout"] == "ready"
-    assert rec.payload["exitCode"] == 0
-    assert rec.parent_uuid is None
-
-
-def test_parse_queue_operation() -> None:
-    rec = parse_line(_QUEUE_OP)
-    assert isinstance(rec, QueueOperation)
-    assert rec.operation == "enqueue"
-    assert rec.content == "next prompt"
-    assert rec.session_id == "s-1"
-
-
-def test_parse_queue_operation_without_content() -> None:
-    raw = json.dumps(
-        {
-            "type": "queue-operation",
-            "operation": "dequeue",
-            "timestamp": "2026-04-01T00:00:07Z",
-            "sessionId": "s-1",
-        }
-    )
-    rec = parse_line(raw)
-    assert isinstance(rec, QueueOperation)
-    assert rec.content is None
-
-
-def test_parse_last_prompt() -> None:
-    rec = parse_line(_LAST_PROMPT)
-    assert isinstance(rec, LastPrompt)
-    assert rec.last_prompt == "the prompt"
-    assert rec.session_id == "s-1"
-
-
-def test_parse_system_record() -> None:
-    rec = parse_line(_SYSTEM)
-    assert isinstance(rec, SystemRecord)
-    assert rec.subtype == "local_command"
-    assert rec.content == "<local-command-stdout></local-command-stdout>"
-    assert rec.parent_uuid == "a-2"
-
-
-def test_parse_system_without_content() -> None:
-    raw = json.dumps(
-        {
-            "type": "system",
-            "uuid": "sys-2",
-            "parentUuid": None,
-            "sessionId": "s-1",
-            "timestamp": "2026-04-01T00:00:08Z",
-            "subtype": "turn_duration",
-        }
-    )
-    rec = parse_line(raw)
-    assert isinstance(rec, SystemRecord)
-    assert rec.content is None
-
-
-def test_parse_file_history_snapshot() -> None:
-    rec = parse_line(_FILE_HISTORY)
-    assert isinstance(rec, FileHistorySnapshot)
-    assert rec.message_id == "a-2"
-    assert rec.is_snapshot_update is False
-    assert rec.snapshot["trackedFileBackups"] == {}
-
-
-def test_parse_file_history_with_non_dict_snapshot() -> None:
-    raw = json.dumps(
-        {
-            "type": "file-history-snapshot",
-            "messageId": "a-3",
-            "snapshot": "not-a-dict",
-            "isSnapshotUpdate": True,
-        }
-    )
-    rec = parse_line(raw)
-    assert isinstance(rec, FileHistorySnapshot)
-    assert rec.snapshot == {}
-    assert rec.is_snapshot_update is True
+@pytest.mark.parametrize(
+    ("line", "type_", "timestamp"),
+    [
+        (_ATTACHMENT, "attachment", "2026-04-01T00:00:04Z"),
+        (_QUEUE_OP, "queue-operation", "2026-04-01T00:00:05Z"),
+        (_SYSTEM, "system", "2026-04-01T00:00:06Z"),
+        (_LAST_PROMPT, "last-prompt", None),
+        (_FILE_HISTORY, "file-history-snapshot", None),
+        pytest.param(
+            json.dumps({"type": "last-prompt", "timestamp": "2026-04-01T00:00:07Z"}),
+            "last-prompt",
+            None,
+            id="last-prompt-timestamp-ignored",
+        ),
+    ],
+)
+def test_parse_dropped_type_as_other_record(line: str, type_: str, timestamp: str | None) -> None:
+    rec = parse_line(line)
+    assert isinstance(rec, OtherRecord)
+    assert rec.type_ == type_
+    assert rec.timestamp == timestamp
+    assert rec.raw == json.loads(line)
 
 
 def test_parse_unknown_top_level_type_returns_unknown_record() -> None:
@@ -422,7 +356,7 @@ def test_thinking_block_without_signature() -> None:
     assert isinstance(rec, AssistantMessage)
     block = rec.blocks[0]
     assert isinstance(block, ThinkingBlock)
-    assert block.signature is None
+    assert block.thinking == "..."
 
 
 def test_unknown_block_type_is_skipped() -> None:
@@ -481,25 +415,7 @@ def test_assistant_message_with_non_dict_message_field() -> None:
     rec = parse_line(raw)
     assert isinstance(rec, AssistantMessage)
     assert rec.blocks == ()
-    assert rec.message_id is None
     assert rec.model is None
-
-
-def test_attachment_with_non_dict_inner() -> None:
-    raw = json.dumps(
-        {
-            "type": "attachment",
-            "uuid": "att-bad",
-            "parentUuid": None,
-            "sessionId": "s-1",
-            "timestamp": "2026-04-01T00:00:16Z",
-            "attachment": "string",
-        }
-    )
-    rec = parse_line(raw)
-    assert isinstance(rec, Attachment)
-    assert rec.payload == {}
-    assert rec.subtype == ""
 
 
 def test_parse_file_skips_blank_lines(tmp_path: Path) -> None:
@@ -562,3 +478,56 @@ def test_intake_parse_error_carries_reason() -> None:
     assert err.lineno == 3
     assert err.reason == "bad thing"
     assert str(err) == "bad thing"
+
+
+def test_parse_file_reports_a_line_over_the_limit_like_a_malformed_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    long_line = json.dumps({"type": "user", "message": {"content": "x" * 300}})
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", 200)
+    path = tmp_path / "long.jsonl"
+    first = '{"type": "last-prompt"}'
+    path.write_text(f"{first}\n{long_line}\n{_ASSISTANT_TEXT}\n", encoding="utf-8")
+
+    iterator = parse_file(path)
+    assert isinstance(next(iterator), OtherRecord)
+    with pytest.raises(IntakeParseError) as excinfo:
+        next(iterator)
+    assert excinfo.value.lineno == 2
+    assert excinfo.value.reason == "Line 2 is longer than 200 bytes"
+    assert excinfo.value.line == ""
+
+
+def test_parse_file_accepts_a_line_at_the_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "edge.jsonl"
+    line = f"{_USER_STRING}\n".encode()
+    path.write_bytes(line)
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", len(line))
+    (record,) = parse_file(path)
+    assert isinstance(record, UserMessage)
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", len(line) - 1)
+    with pytest.raises(IntakeParseError, match="longer than"):
+        list(parse_file(path))
+
+
+def test_parse_file_reads_no_more_of_a_long_line_than_the_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limit = 256 * 1024
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", limit)
+    path = tmp_path / "huge.jsonl"
+    path.write_bytes(b'{"type": "user", "x": "' + b"a" * (32 * limit) + b'"}\n')
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(IntakeParseError, match="longer than"):
+            list(parse_file(path))
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * limit

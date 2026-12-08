@@ -9,6 +9,12 @@ on:
 # Default to no permissions; jobs opt in to what they need.
 permissions: {}
 
+# Every setup-uv step installs the newest uv whose checksum its setup-uv release
+# bundles (latest-known) and verifies it (require-checksums). A uv release is
+# always older than the setup-uv release that bundles it, and Dependabot waits
+# 7 days before bumping setup-uv, so CI never takes a uv younger than
+# pyproject's 7-day wait.
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,21 +29,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
         run: uv run ruff format --check .
       - name: Validate plugin manifests
         run: python3 scripts/validate_plugin_manifest.py
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
-          node-version: '20'
+          node-version: '24'
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code  # zizmor: ignore[adhoc-packages] tests against the latest CLI on purpose
       - name: Validate plugin (claude CLI, walks command frontmatter)
@@ -52,12 +60,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run vulture
         run: uv run vulture
 
@@ -70,12 +80,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Mypy
         run: uv run mypy .
 
@@ -86,20 +98,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.12', '3.13']
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.12', '3.13', '3.14', '3.15']
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python }}
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run tests with coverage
         run: uv run pytest --cov --cov-report=term-missing
 
@@ -112,21 +126,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Build wheel and sdist
-        run: uv build
+        # Same pinned, hash-checked build backend as release.yml.
+        run: uv build --build-constraint .github/build-constraints.txt --require-hashes
       - name: List artifacts
         run: ls -la dist/
       - name: Verify migrations are bundled in the wheel
         run: |
           set -eu
-          unzip -l dist/*.whl | grep -F 'convo/migrations/0001_init.sql' \
-            || { echo "ERROR: 0001_init.sql missing from built wheel"; exit 1; }
+          listing=$(unzip -Z1 dist/*.whl)
+          missing=0
+          for sql in src/convo/migrations/*.sql; do
+            name=$(basename "$sql")
+            if ! grep -qxF "convo/migrations/$name" <<<"$listing"; then
+              echo "ERROR: $name missing from built wheel"
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Upload built distributions
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
           path: |
@@ -143,8 +168,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.12', '3.13']
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.12', '3.13', '3.14', '3.15']
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -153,13 +178,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python }}
       - name: Download built distributions
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist
           path: dist
@@ -205,8 +232,7 @@ jobs:
         # cmd is required: this step exercises the bin/convo.cmd wrapper
         # which exists for native Windows cmd.exe / PowerShell users.
         # Switching to pwsh/bash would defeat the purpose of the test.
-        # The `misfeature` finding is silenced in .github/zizmor.yml.
-        shell: cmd
+        shell: cmd  # zizmor: ignore[misfeature]
         run: |
           set PYTHONPATH=src
           call bin\convo.cmd --help
@@ -220,12 +246,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run detect-secrets via pre-commit
         run: uv run pre-commit run detect-secrets --all-files
 
@@ -238,8 +266,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Run bandit
@@ -254,8 +284,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Export requirements
@@ -274,10 +306,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Run zizmor
-        uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482  # v0.6.4
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1  # v0.9.2
         with:
-          # Scope to workflow files only; the dependabot config in this repo
-          # lives outside this task's ownership and is audited separately.
+          # Scope to workflow files only.
           inputs: .github/workflows/
           # Default action behavior uploads SARIF to GHAS; the repo does not
           # have GHAS enabled on private/free tier, so emit annotations only.
@@ -311,3 +342,44 @@ jobs:
         run: |
           set -eu
           "$ACTIONLINT_BIN" -color
+
+  semgrep:
+    name: Semgrep (local rules)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install dev deps
+        run: uv sync --locked --extra dev
+      - name: Run semgrep via pre-commit
+        # The semgrep version comes only from the rev in .pre-commit-config.yaml.
+        run: uv run pre-commit run semgrep --all-files
+
+  # One check that stands for the whole workflow. It needs every job above and passes only
+  # when each succeeded: GitHub reports a job skipped by a condition as "Success" to branch
+  # protection, and no job here has a job-level condition, so a skip means it did not run.
+  ci-ok:
+    if: always()
+    needs: [lint, vulture, typecheck, test, build, smoke, detect-secrets, bandit, pip-audit, workflows-lint, actionlint, semgrep]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(printf '%s' "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')
+          if [ -n "$bad" ]; then
+            echo "::error::did not succeed: $bad"
+            exit 1
+          fi

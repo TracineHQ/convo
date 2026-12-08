@@ -8,6 +8,7 @@ user vocabulary.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,20 @@ if TYPE_CHECKING:
 _INDENT = " " * 9  # aligns continuation lines under the ``match`` body
 _SECONDS_PER_MINUTE = 60
 _SECONDS_PER_HOUR = 3600
+# C0 controls except tab and newline, DEL, and C1 controls.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def escape_control_chars(text: str) -> str:
+    r"""Show each control character in `text` as a visible escape, ESC as ``\x1b``.
+
+    Transcript text can carry terminal escape sequences (clear the screen, set
+    the window title, write the clipboard); printed raw, the terminal acts on
+    them. Tab and newline are kept. A literal ``\x`` sequence already in the
+    text is left as is, so it reads the same as an escaped control character.
+    Prose output only: ``json.dumps`` already escapes control characters.
+    """
+    return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,11 +63,13 @@ def render_search_hits(
 
     ``total`` is the number of matches before ``--limit``; ``hits`` is the
     returned page. ``suggestions`` is a list of ``(kind, description)`` tuples
-    emitted on zero-hit results. Ignored when hits is non-empty. Returns the
+    emitted on zero-hit results. Ignored when hits is non-empty. Control
+    characters in hit text are shown as escapes (`escape_control_chars`), so
+    pass excerpts with their search-hit sentinels already replaced. Returns the
     full rendered string (no trailing newline).
     """
     if config.fields:
-        return _render_projection(hits, config.fields)
+        return escape_control_chars(_render_projection(hits, config.fields))
 
     if not hits:
         return _render_zero(query, suggestions or [])
@@ -84,7 +101,7 @@ def render_search_hits(
         parts.append("")
         parts.append(_footer(hits, config))
 
-    return "\n".join(parts)
+    return escape_control_chars("\n".join(parts))
 
 
 def _footer(hits: list[SearchHit], config: SearchRenderConfig) -> str:
@@ -244,7 +261,7 @@ def render_timeline(  # noqa: PLR0913
     if from_message is not None or to_message is not None:
         parts.append("")
         parts.append(f"Showing messages from {from_message or 1} of {message_count}.")
-    return "\n".join(parts)
+    return escape_control_chars("\n".join(parts))
 
 
 def _fmt_offset(seconds: int) -> str:

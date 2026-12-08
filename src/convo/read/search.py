@@ -23,9 +23,9 @@ if TYPE_CHECKING:
     from convo.db import Database
 
 
-# Sentinels used by `snippet()` so the CLI can locate the highlighted span without
-# depending on terminal capabilities. The CLI replaces these with ANSI bold on TTY
-# or strips them in plain mode. Chosen to be unlikely to appear in real content.
+# Sentinels used by `snippet()` so the CLI finds the highlighted span through them;
+# extract_indices_and_clean turns them into [ ] brackets plus char offsets. Chosen to
+# be unlikely to appear in real content.
 SNIPPET_PRE: str = "\x02HIT\x02"
 SNIPPET_POST: str = "\x03HIT\x03"
 SNIPPET_ELLIPSIS: str = "..."
@@ -120,9 +120,6 @@ def build_fts_query(raw: str) -> str:
         raise ValueError(msg)
 
     tokens = _tokenize_query(text)
-    if not tokens:
-        msg = _ERR_EMPTY_QUERY
-        raise ValueError(msg)
 
     parts: list[str] = []
     for kind, value in tokens:

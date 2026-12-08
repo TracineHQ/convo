@@ -16,7 +16,8 @@ a PR with the file edits below; merge that PR and skip to section 2.
 The manual checklist below is the operator-local fallback.
 
 - [ ] `main` is green: latest `CI`, `CodeQL`, and `Scorecard` workflow runs all
-      passing on the commit you intend to tag.
+      passing on the commit you intend to tag. The `macOS` check has its own
+      item in section 2.
 - [ ] Working tree clean: `git status` shows nothing to commit.
 - [ ] `CHANGELOG.md` has a real `## [X.Y.Z] - YYYY-MM-DD` heading directly above
       `## [Unreleased]`. The entry covers user-facing notes under the relevant
@@ -28,17 +29,38 @@ The manual checklist below is the operator-local fallback.
 - [ ] `.claude-plugin/marketplace.json` plugin entry `version` matches `X.Y.Z`.
 - [ ] Version-consistency test passes:
       `uv run pytest tests/test_version_consistency.py`.
-- [ ] Full local check is clean: `just check` (ruff + mypy + pytest + coverage).
-- [ ] Local wheel build reports the right CLI version:
+- [ ] Full local check is clean: `just check` (ruff, mypy strict, format check, vulture, pytest with coverage).
+- [ ] Local wheel build reports the right CLI version. Build the way the
+      release does, with the pinned build backend:
 
       ```bash
-      uv build
+      uv build --build-constraint .github/build-constraints.txt --require-hashes
       uv tool install ./dist/tracine_convo-X.Y.Z-*.whl --reinstall
       convo --version    # expect: convo X.Y.Z
       uv tool uninstall convo
       ```
 
+      `.github/build-constraints.txt` pins hatchling and every package it
+      needs to exact versions and sha256 hashes, and `--require-hashes` fails
+      the build if a download does not match. Dependabot's `uv` entry scans
+      `.github/`, so it is expected to propose hatchling bumps from
+      `.github/build-constraints.in`; the other pins only move with a
+      hatchling bump or a security update. To update it by hand, change the
+      hatchling version in the `.in` file (pick a release at least 7 days old)
+      and rerun the command in the `.txt` file's header:
+      `uv pip compile --generate-hashes --universal --python-version 3.12 .github/build-constraints.in -o .github/build-constraints.txt`.
+
 ## 2. Tag and push
+
+- [ ] Either path: `macOS` passed on the commit you tag. With SHA the full
+      hash (`git rev-parse HEAD`),
+      `gh run list -R TracineHQ/convo -w macos.yml -c SHA --json databaseId,status,conclusion -q '.[0] | "\(.databaseId) \(.status) \(.conclusion)"'`
+      prints `RUN_ID completed success`. If it is `queued` or `in_progress`,
+      wait. If it is `cancelled` or `startup_failure`, or `failure` with a job
+      that ran 0 steps (no runner), run `gh run rerun RUN_ID -R TracineHQ/convo` and wait; a
+      rerun keeps the same commit. If it prints `null null null`, there is no
+      run: when SHA is main's head, run
+      `gh workflow run macos.yml -R TracineHQ/convo --ref main` and wait.
 
 - [ ] Create the tag (signed if your git config has GPG/SSH signing set up):
 
@@ -55,13 +77,19 @@ The manual checklist below is the operator-local fallback.
       ```
 
 - [ ] The release workflow (`.github/workflows/release.yml`) fires automatically
-      on tag push matching `v*`. It builds the sdist + wheel, runs Trusted
+      on tag push matching `v*`. It builds the sdist + wheel with the same
+      pinned build backend as the local build above, runs Trusted
       Publisher (OIDC) upload to PyPI, and drafts a GitHub Release with the
       artifacts attached and CHANGELOG notes for `X.Y.Z` populated as the body.
 
 ## 3. Post-tag verification
 
 - [ ] Open the run under the **Release** workflow in GitHub Actions.
+- [ ] If the macOS smoke cell is cancelled with 0 steps (runner starvation), run
+      `gh run rerun RUN_ID --failed -R TracineHQ/convo`. It re-queues only that
+      cell, then `publish-to-pypi` and `github-release`. Never use Re-run all
+      jobs on a release run: it rebuilds and re-uploads to TestPyPI, which
+      refuses a filename it already has.
 - [ ] The `publish-to-pypi` job pauses on the protected `pypi` environment
       (required reviewers). Approve the deployment.
 - [ ] Verify the release on [pypi.org/project/tracine-convo](https://pypi.org/project/tracine-convo/).

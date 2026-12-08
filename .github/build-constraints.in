@@ -1,0 +1,3 @@
+# The build backend for release builds. build-constraints.txt pins it and
+# every package it needs, with hashes. Dependabot keeps both files current.
+hatchling==1.33.0

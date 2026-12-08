@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 
 _DEFAULT_GUARD_LOG = Path.home() / ".claude" / "guard-decisions.jsonl"
 _SUPPORTED_SCHEMA_VERSION = 1
-_KIND = "guard_decisions"
 _REQUIRED_FIELDS = (
     "v",
     "schema_version",

@@ -1,18 +1,19 @@
 """Service-isolated unit tests for ``Database.restore_snapshot``.
 
-These exercise call sequencing and exact arguments (copy → chmod → replace,
-plus partial-failure cleanup) via ``mocker.patch.object`` with
-``autospec=True``. End-to-end behavior is covered by
-``tests/test_db_snapshots.py``.
+These exercise call sequencing and exact arguments (copy into an owner-only
+staging file, then replace, plus partial-failure cleanup) via
+``mocker.patch.object`` with ``autospec=True``. End-to-end behavior is covered
+by ``tests/test_db_snapshots.py``.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 from unittest.mock import MagicMock
 
 import pytest
@@ -30,11 +31,10 @@ def test_restore_raises_when_source_missing_before_any_modification(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    """Missing snapshot → ValueError; no copy/chmod/replace is attempted."""
+    """Missing snapshot → ValueError; no staging file, copy or replace."""
     # Track that none of the destructive primitives are called.
-    copyfile_mock = mocker.patch.object(shutil, "copyfile", autospec=True)
+    copy_mock = mocker.patch.object(shutil, "copyfileobj", autospec=True)
     replace_mock = mocker.patch.object(os, "replace", autospec=True)
-    chmod_mock = mocker.patch.object(Path, "chmod", autospec=True)
 
     seed_source_file(db, path="/keep.jsonl")
     missing = tmp_path / "does-not-exist.db"
@@ -42,104 +42,77 @@ def test_restore_raises_when_source_missing_before_any_modification(
     with pytest.raises(ValueError, match="does not exist"):
         db.restore_snapshot(missing)
 
-    copyfile_mock.assert_not_called()
+    copy_mock.assert_not_called()
     replace_mock.assert_not_called()
-    chmod_mock.assert_not_called()
+    assert not db.path.with_name(f"{db.path.name}.restoring").exists()
 
 
-def test_restore_call_sequence_copy_chmod_replace(
+def test_restore_call_sequence_copy_replace(
     db: Database,
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    """Same-filesystem happy path: copyfile → chmod(0o600) → os.replace, in order.
+    """Same-filesystem happy path: copy into staging, then os.replace, in order.
 
-    The staging file lives next to the live DB, gets its perms tightened
-    BEFORE being renamed into place, and then ``os.replace`` performs the
-    atomic swap.
+    The staging file lives next to the live DB and already exists when the
+    copy writes into it; ``os.replace`` then performs the atomic swap.
     """
     seed_source_file(db, path="/a.jsonl")
     snap = db.backup_snapshot(tmp_path)
     live_path = db.path
     staging = live_path.with_name(f"{live_path.name}.restoring")
+    staging_existed_at_copy: list[bool] = []
 
-    # Patch the three primitives. Wire copyfile/os.replace to actually create
-    # the file at the destination so the post-restore ``self.open()`` call
-    # finds a valid SQLite DB.
-    def fake_copyfile(src: str, dst: str) -> str:
-        Path(dst).write_bytes(Path(src).read_bytes())
-        return dst
+    real_copy = shutil.copyfileobj
+
+    def spy_copy(fsrc: BinaryIO, fdst: BinaryIO) -> None:
+        staging_existed_at_copy.append(staging.exists())
+        real_copy(fsrc, fdst)
 
     def fake_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
         Path(dst).write_bytes(Path(src).read_bytes())
         Path(src).unlink()
 
-    copyfile_mock = mocker.patch.object(
-        shutil,
-        "copyfile",
-        autospec=True,
-        side_effect=fake_copyfile,
-    )
+    copy_mock = mocker.patch.object(shutil, "copyfileobj", autospec=True, side_effect=spy_copy)
     replace_mock = mocker.patch.object(
         os,
         "replace",
         autospec=True,
         side_effect=fake_replace,
     )
-    chmod_mock = mocker.patch.object(Path, "chmod", autospec=True)
 
-    # Single parent recorder for ordered mock_calls inspection.
-    parent = MagicMock()
-    parent.attach_mock(copyfile_mock, "copyfile")
-    parent.attach_mock(chmod_mock, "chmod")
+    # Single parent recorder for ordered mock_calls inspection. It records only
+    # the two mocks attached below, so spec_set names exactly those.
+    parent = MagicMock(spec_set=["copy", "replace"])
+    parent.attach_mock(copy_mock, "copy")
     parent.attach_mock(replace_mock, "replace")
 
     db.restore_snapshot(snap)
 
-    # copyfile: src → staging
-    copyfile_call = copyfile_mock.call_args_list[0]
-    assert Path(copyfile_call.args[0]) == snap
-    assert Path(copyfile_call.args[1]) == staging
-
-    # chmod: at least one call against the staging file with mode 0o600,
-    # before any os.replace fires.
-    staging_chmod_calls = [
-        c for c in chmod_mock.call_args_list if Path(c.args[0]) == staging and c.args[1] == 0o600
-    ]
-    assert staging_chmod_calls, chmod_mock.call_args_list
+    assert staging_existed_at_copy == [True]
 
     # os.replace: staging → live path
     replace_call = replace_mock.call_args_list[0]
     assert Path(replace_call.args[0]) == staging
     assert Path(replace_call.args[1]) == live_path
 
-    # Ordering across the three: filter parent.mock_calls to the events we
-    # care about and assert the sequence.
-    relevant: list[str] = []
-    for name, args, _kwargs in parent.mock_calls:
-        if name == "copyfile":
-            relevant.append("copyfile")
-        elif name == "chmod" and Path(args[0]) == staging and args[1] == 0o600:
-            relevant.append("chmod")
-        elif name == "replace":
-            relevant.append("replace")
-    # The first three relevant events must be copyfile → chmod → replace.
-    assert relevant[:3] == ["copyfile", "chmod", "replace"], relevant
+    relevant = [name for name, _args, _kwargs in parent.mock_calls if name in {"copy", "replace"}]
+    assert relevant[:2] == ["copy", "replace"], relevant
 
 
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows ignores POSIX permission bits on file reads (always 0o666); "
-    "chmod call ordering is verified universally by test_restore_call_sequence_copy_chmod_replace.",
+    "call ordering is verified universally by test_restore_call_sequence_copy_replace.",
 )
-def test_restore_chmod_lands_before_replace(
+@pytest.mark.usefixtures("umask_022")
+def test_restore_staging_is_owner_only_at_replace(
     db: Database,
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
     """Spy ``os.replace`` to assert the staging perms are ALREADY 0o600 when
-    the atomic swap happens. If chmod were reordered after replace, the live
-    DB would briefly be world-readable.
+    the atomic swap happens, so the live DB is never readable by others.
     """
     seed_source_file(db, path="/a.jsonl")
     snap = db.backup_snapshot(tmp_path)
@@ -149,7 +122,7 @@ def test_restore_chmod_lands_before_replace(
     observed: dict[str, int] = {}
 
     def spy_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
-        observed["staging_mode"] = Path(src).stat().st_mode & 0o777 if Path(src).exists() else -1
+        observed["staging_mode"] = stat.S_IMODE(Path(src).lstat().st_mode)
         observed["staging_path_matches"] = int(Path(src) == staging)
         real_replace(src, dst)
 
@@ -170,7 +143,7 @@ def test_restore_unlinks_staging_when_replace_fails(
 
     The atomic-replace contract is: nothing about ``self.path`` changes
     until ``os.replace`` succeeds. When it raises, the only side effect
-    visible on disk is the staging file — and that must be unlinked.
+    visible on disk is the staging file, and that must be unlinked.
     """
     seed_source_file(db, path="/keep.jsonl")
     snap = db.backup_snapshot(tmp_path)
@@ -194,34 +167,31 @@ def test_restore_unlinks_staging_when_replace_fails(
     assert live_path.exists()
 
 
-def test_restore_cleans_up_staging_when_chmod_fails(
+def test_restore_cleans_up_staging_when_the_copy_fails(
     db: Database,
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    """Failure during ``staging.chmod`` (between copy and replace) must still
-    unlink the staging file via the ``except BaseException`` cleanup arm.
+    """Failure while copying into staging (before replace) must still unlink
+    the staging file via the ``except BaseException`` cleanup arm.
     """
     seed_source_file(db, path="/keep.jsonl")
     snap = db.backup_snapshot(tmp_path)
 
     live_path = db.path
     staging = live_path.with_name(f"{live_path.name}.restoring")
+    _copy_err = "simulated copy failure"
 
-    real_chmod = Path.chmod
-    _chmod_err = "simulated chmod failure"
+    def half_copy(fsrc: BinaryIO, fdst: BinaryIO) -> None:
+        fdst.write(fsrc.read(100))
+        raise OSError(_copy_err)
 
-    def selective_chmod(self: Path, mode: int, *, follow_symlinks: bool = True) -> None:
-        if self == staging:
-            raise PermissionError(_chmod_err)
-        real_chmod(self, mode, follow_symlinks=follow_symlinks)
+    mocker.patch.object(shutil, "copyfileobj", autospec=True, side_effect=half_copy)
 
-    mocker.patch.object(Path, "chmod", autospec=True, side_effect=selective_chmod)
-
-    with pytest.raises(PermissionError, match=_chmod_err):
+    with pytest.raises(OSError, match=_copy_err):
         db.restore_snapshot(snap)
 
-    assert not staging.exists(), "staging file leaked after failed chmod"
+    assert not staging.exists(), "staging file leaked after failed copy"
 
 
 def test_restore_cross_filesystem_propagates_replace_error(
@@ -256,27 +226,19 @@ def test_restore_does_not_consume_snapshot_file(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    """The snapshot source must be COPIED (shutil.copyfile), never moved.
-
-    Asserts the call shape: ``shutil.copyfile(snap, staging)`` — guarantees
-    the user's snapshot file is preserved on disk.
-    """
-    copyfile_mock = mocker.patch.object(
+    """The snapshot source must be COPIED, never moved, and left as it was."""
+    copy_mock = mocker.patch.object(
         shutil,
-        "copyfile",
+        "copyfileobj",
         autospec=True,
-        wraps=shutil.copyfile,
+        wraps=shutil.copyfileobj,
     )
 
     seed_source_file(db, path="/a.jsonl")
     snap = db.backup_snapshot(tmp_path)
-    staging = db.path.with_name(f"{db.path.name}.restoring")
+    snap_bytes = snap.read_bytes()
 
     db.restore_snapshot(snap)
 
-    copyfile_mock.assert_called_once()
-    src_arg, dst_arg = copyfile_mock.call_args.args
-    assert Path(src_arg) == snap
-    assert Path(dst_arg) == staging
-    # And the snapshot file is still on disk afterwards.
-    assert snap.exists()
+    copy_mock.assert_called_once()
+    assert snap.read_bytes() == snap_bytes

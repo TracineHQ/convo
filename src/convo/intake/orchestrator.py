@@ -129,9 +129,10 @@ def _delete_existing(conn: Any, source_file_id: int) -> None:
 def _is_empty_file(path: Path) -> bool:
     if path.stat().st_size == 0:
         return True
+    # Fixed-size chunks, not lines: a huge first line must not be read whole.
     with path.open("rb") as fh:
-        for raw in fh:
-            if raw.strip():
+        while chunk := fh.read(1 << 16):
+            if chunk.strip():
                 return False
     return True
 
@@ -234,7 +235,6 @@ def _build_batches(
     records: list[IntakeRecord],
     *,
     session_id: str,
-    source_file_id: int,
     meta_row: tuple[Any, ...] | None = None,
 ) -> dict[str, list[tuple[Any, ...]]]:
     batches: dict[str, list[tuple[Any, ...]]] = {
@@ -254,7 +254,6 @@ def _build_batches(
         for table, row in map_record(
             rec,
             session_id=session_id,
-            source_file_id=source_file_id,
             seq_counter=seq_counter,
             existing_message_ids=existing_message_ids,
             existing_tool_call_ids=existing_tool_call_ids,
@@ -298,7 +297,6 @@ def _persist(
     batches = _build_batches(
         records,
         session_id=sig.session_id,
-        source_file_id=source_file_id,
         meta_row=_subagent_meta_row(path, sig.session_id, started_at),
     )
     for table, rows in batches.items():

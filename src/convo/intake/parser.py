@@ -53,6 +53,16 @@ class IntakeParseError(ValueError):
         self.reason = reason
 
 
+def _id_str(value: Any) -> str:
+    """A record or block id, or "" (missing) when it is not a string.
+
+    `str()` would turn every null id into the same "None", so those records
+    would share one row id and all but the first be dropped as duplicates.
+    An empty id makes the mapper derive one from the session and position.
+    """
+    return value if isinstance(value, str) else ""
+
+
 def _parse_block(block: dict[str, Any]) -> MessageBlock | None:
     """Build a typed message block from a raw dict; return None on unknown type."""
     btype = block.get("type")
@@ -64,7 +74,7 @@ def _parse_block(block: dict[str, Any]) -> MessageBlock | None:
         raw_input = block.get("input")
         input_obj: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
         return ToolUseBlock(
-            id=str(block.get("id", "")),
+            id=_id_str(block.get("id")),
             name=str(block.get("name", "")),
             input=input_obj,
             raw=block,
@@ -76,7 +86,7 @@ def _parse_block(block: dict[str, Any]) -> MessageBlock | None:
         is_error_raw = block.get("is_error")
         is_error = bool(is_error_raw) if is_error_raw is not None else None
         return ToolResultBlock(
-            tool_use_id=str(block.get("tool_use_id", "")),
+            tool_use_id=_id_str(block.get("tool_use_id")),
             content=content,
             is_error=is_error,
             raw=block,
@@ -110,7 +120,7 @@ def _parse_user(raw: dict[str, Any]) -> UserMessage:
     blocks, text_content = _parse_blocks(content)
     parent = raw.get("parentUuid")
     return UserMessage(
-        uuid=str(raw.get("uuid", "")),
+        uuid=_id_str(raw.get("uuid")),
         parent_uuid=str(parent) if parent is not None else None,
         session_id=str(raw.get("sessionId", "")),
         timestamp=str(raw.get("timestamp", "")),
@@ -128,7 +138,7 @@ def _parse_assistant(raw: dict[str, Any]) -> AssistantMessage:
     parent = raw.get("parentUuid")
     model = message.get("model")
     return AssistantMessage(
-        uuid=str(raw.get("uuid", "")),
+        uuid=_id_str(raw.get("uuid")),
         parent_uuid=str(parent) if parent is not None else None,
         session_id=str(raw.get("sessionId", "")),
         timestamp=str(raw.get("timestamp", "")),

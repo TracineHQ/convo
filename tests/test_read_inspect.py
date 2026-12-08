@@ -308,6 +308,52 @@ def test_resolve_session_id_underscore_prefix_does_not_wildcard(db: Database) ->
         resolve_session_id(db, "_bcd1234")
 
 
+def test_resolve_session_id_keeps_uppercase_ids(db: Database) -> None:
+    """Intake keeps the file name's case, so an id can carry uppercase letters."""
+    sid = _seed_session(db, sid="MixedCase")
+    assert resolve_session_id(db, "MixedCase") == sid
+    assert resolve_session_id(db, "mixedcase") == sid
+    assert resolve_session_id(db, "Mixed") == sid
+    assert resolve_session_id(db, "mIX") == sid
+
+
+def test_resolve_session_id_uppercase_input_for_lowercase_id(db: Database) -> None:
+    sid = _seed_session(db, sid="abcd1234-aaaa-bbbb-cccc-111122223333")
+    assert resolve_session_id(db, "ABCD1234-AAAA-BBBB-CCCC-111122223333") == sid
+    assert resolve_session_id(db, "ABCD") == sid
+
+
+def test_resolve_session_id_exact_case_wins_over_case_folded_twin(db: Database) -> None:
+    _seed_session(db, sid="Session")
+    assert db.conn is not None
+    db.conn.execute("INSERT INTO sessions(id, source_file_id) VALUES ('session', 1)")
+    db.conn.commit()
+    assert resolve_session_id(db, "Session") == "Session"
+    assert resolve_session_id(db, "session") == "session"
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        resolve_session_id(db, "Sess")
+
+
+def test_resolve_session_id_case_folded_input_matching_two_ids_is_ambiguous(
+    db: Database,
+) -> None:
+    _seed_session(db, sid="CaseID")
+    assert db.conn is not None
+    db.conn.execute("INSERT INTO sessions(id, source_file_id) VALUES ('caseid', 1)")
+    db.conn.commit()
+    for typed in ("CASEID", "CaseId"):
+        with pytest.raises(RuntimeError, match="ambiguous; candidates: CaseID, caseid"):
+            resolve_session_id(db, typed)
+
+
+def test_resolve_session_id_whole_id_in_another_case_wins_over_longer_ids(db: Database) -> None:
+    _seed_session(db, sid="CaseID")
+    assert db.conn is not None
+    db.conn.execute("INSERT INTO sessions(id, source_file_id) VALUES ('CaseIDX', 1)")
+    db.conn.commit()
+    assert resolve_session_id(db, "caseid") == "CaseID"
+
+
 def test_resolve_session_id_no_match(db: Database) -> None:
     _seed_session(db)
     with pytest.raises(RuntimeError, match="no session matches zzzz"):

@@ -316,7 +316,7 @@ always includes subagent work. The envelope shape is the same either way.
     "project": null,
     "current": {
       "lower": "2026-05-11T12:00:00.000000Z",
-      "upper": "2026-05-18T12:00:00.000000Z",
+      "upper": "2026-05-18T12:05:00.000000Z",
       "tool_calls_total": 840,
       "tool_calls_by_name": {"Bash": 420},
       "commands_total": 42,
@@ -341,8 +341,11 @@ always includes subagent work. The envelope shape is the same either way.
 
 `current` and `previous` have identical shapes. `deltas` mirrors the same
 keys; each value is `{"absolute": <float>, "pct": <float|null>}`. `pct` is
-`null` when the previous-window value was 0. `span_seconds` is the window
-length in seconds. `include_sdk` is `false` unless `--include-sdk` was
+`null` when the previous-window value was 0. `span_seconds` is the `--since`
+span in seconds: `previous` covers exactly that span, and `current` covers it
+plus the five-minute clock skew every `--since` window allows. `current.upper`
+is five minutes past the time of the run; `previous.upper` is
+`current.lower`. `include_sdk` is `false` unless `--include-sdk` was
 passed: both windows then leave SDK sessions out of every metric.
 
 `commands_*`, `sessions_*`, `model_histogram` and `files_count` count
@@ -469,7 +472,9 @@ recent tool call, or `null` if unavailable.
 }
 ```
 
-Ordered by `started_at` descending. Accepts `--since`, `--project`,
+Ordered by `started_at` descending, except that sessions dated more than
+five minutes in the future come after the rest, the same order
+`inspect --latest` picks from. Accepts `--since`, `--project`,
 `--limit`, `--include-sdk` and `--include-subagents`. `entrypoint` is as in
 `inspect` (`null` when unknown); SDK sessions, and their subagents, are listed
 only with `--include-sdk`. Subagent sessions (ids shaped
@@ -497,7 +502,8 @@ only with `--include-sdk`. Subagent sessions (ids shaped
 }
 ```
 
-Entries ordered newest-first.
+Entries ordered newest-first. `age_human` is `"in the future"` when the
+name is later than the current time, which means a clock was wrong.
 
 ---
 

@@ -525,3 +525,52 @@ def test_index_file_no_orphan_foreign_keys(db: Database, session_path: Path) -> 
         "WHERE message_id IS NOT NULL AND message_id NOT IN (SELECT id FROM messages)",
     ).fetchone()[0]
     assert orphan_tr_messages == 0
+
+
+@pytest.mark.parametrize("bad_uuid", [None, 0, False])
+def test_records_without_a_string_uuid_each_keep_their_row(
+    db: Database, tmp_path: Path, bad_uuid: object
+) -> None:
+    """Null (or non-string) uuids get an id each, not one shared "None" row."""
+    paths = []
+    for sid in ("aaaaaaaa-0000-4000-8000-000000000000", "bbbbbbbb-0000-4000-8000-000000000000"):
+        records = [{**_user_text_record("x", f"turn {k}"), "uuid": bad_uuid} for k in range(5)]
+        records = [{**r, "sessionId": sid} for r in records]
+        path = tmp_path / f"{sid}.jsonl"
+        _write_session(path, records)
+        paths.append(path)
+
+    inserted = [index_file(db, path).inserted_rows["messages"] for path in paths]
+
+    assert inserted == [5, 5]
+    assert _row_counts(db)["messages"] == 10
+    assert db.conn is not None
+    per_session = db.conn.execute(
+        "SELECT session_id, COUNT(*) FROM messages GROUP BY session_id ORDER BY session_id",
+    ).fetchall()
+    assert [tuple(r) for r in per_session] == [
+        ("aaaaaaaa-0000-4000-8000-000000000000", 5),
+        ("bbbbbbbb-0000-4000-8000-000000000000", 5),
+    ]
+    stored = db.conn.execute("SELECT SUM(message_count) FROM source_files").fetchone()[0]
+    assert stored == 10
+
+
+def test_inserted_rows_count_only_rows_written(db: Database, tmp_path: Path) -> None:
+    """A message whose id is already stored is skipped and not counted."""
+    first = tmp_path / "first.jsonl"
+    second = tmp_path / "second.jsonl"
+    _write_session(first, [_user_text_record("u-shared", "hello")])
+    _write_session(
+        second,
+        [_user_text_record("u-shared", "hello"), _user_text_record("u-new", "again")],
+    )
+
+    index_file(db, first)
+    result = index_file(db, second)
+
+    assert result.inserted_rows == {"messages": 1, "tool_calls": 0, "tool_results": 0}
+    assert _row_counts(db)["messages"] == 2
+    assert db.conn is not None
+    counts = db.conn.execute("SELECT path, message_count FROM source_files ORDER BY id").fetchall()
+    assert [r["message_count"] for r in counts] == [1, 1]

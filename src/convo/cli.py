@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -1035,6 +1035,14 @@ def _resolve_restore_src(args: argparse.Namespace, db_path: Path) -> Path:
         if not snapshots:
             msg = f"no snapshots in {snapshot_dir}"
             raise RuntimeError(msg)
+        if snapshots[0].timestamp_utc > datetime.now(UTC):
+            # Named later than now, so a clock was wrong when it or a later
+            # snapshot was written, and the name order may not be write order.
+            print(
+                f"convo: warning: {snapshots[0].path.name} is named later than the current "
+                "time; check `convo snapshots` if it is not the one you expect",
+                file=sys.stderr,
+            )
         return snapshots[0].path
     # argparse's mutually-exclusive group with required=True guarantees
     # `args.src` is set when `--latest` is not.
@@ -2324,10 +2332,11 @@ _ANSI_RESET: str = "\x1b[0m"
 def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     diff_p = sub.add_parser(
         "diff",
-        help="Compare the current window against the previous window of the same length.",
+        help="Compare the current window against the previous window of the same span.",
         epilog=(
-            "Default span is 7d. The current window is [now-span, now); the "
-            "previous window is [now-2*span, now-span). Per-bucket deltas are "
+            "Default span is 7d. The current window is [now-span, now+5m), "
+            "five minutes past now for clock skew; the previous window is "
+            "[now-2*span, now-span). Per-bucket deltas are "
             "shown alongside both windows. ANSI colour on TTY: green for "
             "increases, red for decreases. Session and transcript file counts "
             "are top-level only; tool-call totals include subagent work."
@@ -2337,7 +2346,10 @@ def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "--since",
         type=_since_arg,
         default=None,
-        help="Window length (e.g. 7d, 24h, 90m, 30s, 2w, 1y). Default: 7d.",
+        help=(
+            "Span of each window; the current one also runs five minutes past now "
+            "(e.g. 7d, 24h, 90m, 30s, 2w, 1y). Default: 7d."
+        ),
     )
     diff_p.add_argument(
         "--project",

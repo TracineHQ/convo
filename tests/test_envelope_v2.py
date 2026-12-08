@@ -190,11 +190,17 @@ def test_json_requested(argv: list[str], *, expected: bool) -> None:
 
 
 def test_json_requested_prefixes_match_no_other_option() -> None:
-    """json_requested treats `--j...` as --json and `--fo...` as --format on every command."""
+    """`--j...` is always --json, and `--f json` is --format or a usage error on every command."""
     parser = _build_parser()
     commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    options = set(parser._option_string_actions)
-    for sub in commands.choices.values():
-        options.update(sub._option_string_actions)
-    assert {o for o in options if o.startswith("--j")} == {"--json"}
-    assert {o for o in options if o.startswith("--fo")} == {"--format"}
+    assert not [o for o in parser._option_string_actions if o.startswith(("--j", "--f"))]
+    for name, sub in commands.choices.items():
+        options = sub._option_string_actions
+        assert {o for o in options if o.startswith("--j")} <= {"--json"}, name
+        assert {o for o in options if o.startswith("--fo")} <= {"--format"}, name
+        f_options = {o for o in options if o.startswith("--f")}
+        if len(f_options) == 1 and f_options != {"--format"}:
+            # A lone --f option that is not --format takes no value and the command takes
+            # no positional, so the `json` in `--f json` is always an unrecognized argument.
+            assert options[next(iter(f_options))].nargs == 0, name
+            assert not sub._get_positional_actions(), name

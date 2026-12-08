@@ -717,9 +717,11 @@ Usage errors follow the same contract on every command. An unknown flag, a
 missing argument, or a flag value that fails validation (a bad `--since`,
 `--limit` or `--fields`, an unknown `--format`) returns the error envelope
 with exit 1 when `--json`, `--format json` or `--format=json` is on the
-command line. An unambiguous abbreviation that argparse accepts counts too,
-such as `--js`, `--form json` or `--forma=json`. `message` is argparse's
-message, such as `argument --since: invalid --since span: '7x' (...)`, or
+command line. A prefix counts too: `--j` or longer for `--json`, and `--f`
+or longer for `--format`, such as `--js`, `--f json` or `--forma=json`.
+This holds on every command, so `--f json` also gets the envelope where
+argparse rejects `--f` as ambiguous (`search`, `inspect`) or reads it as
+`--full` (`index`, `index-guard`). `message` is argparse's message, such as `argument --since: invalid --since span: '7x' (...)`, or
 convo's `unknown flag ...` hint for a grep-style or invented flag. A
 `--json` or `--format` after a bare `--` does not count. Without one of those
 flags, nothing goes to stdout and the exit code is 2: argparse prints its

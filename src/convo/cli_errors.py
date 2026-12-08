@@ -88,8 +88,8 @@ def json_requested(argv: Sequence[str]) -> bool:
 
     It reads the raw arguments because a usage error stops argparse before it
     has parsed them. As in argparse, the last `--format` wins, nothing after a
-    bare `--` is an option, and an abbreviation such as `--js` or `--form=json`
-    counts, since argparse accepts it on success.
+    bare `--` is an option, and a prefix such as `--js`, `--f json` or
+    `--form=json` counts on every command (see the `--f` comment below).
     """
     as_json = False
     fmt: str | None = None

@@ -47,8 +47,5 @@ Thumbs.db
 .worktrees/
 .semgrepignore
 
-# Bench results
-bench/results/
-
 # Internal planning docs (kept locally; never committed)
 docs/

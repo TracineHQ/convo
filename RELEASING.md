@@ -29,7 +29,7 @@ The manual checklist below is the operator-local fallback.
 - [ ] `.claude-plugin/marketplace.json` plugin entry `version` matches `X.Y.Z`.
 - [ ] Version-consistency test passes:
       `uv run pytest tests/test_version_consistency.py`.
-- [ ] Full local check is clean: `just check` (ruff + mypy + pytest + coverage).
+- [ ] Full local check is clean: `just check` (ruff, mypy strict, format check, vulture, pytest with coverage).
 - [ ] Local wheel build reports the right CLI version:
 
       ```bash

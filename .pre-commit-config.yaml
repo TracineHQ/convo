@@ -92,8 +92,8 @@ repos:
     rev: v1.159.0
     hooks:
       - id: semgrep
-        # Local rules only; report-only on warnings (don't block commit).
-        # ERROR-severity rules still fail with --error.
+        # Local rules only. Any finding fails the hook (--error), whatever its
+        # severity. With no .semgrepignore, semgrep skips tests/ by default.
         args: ["--config=.semgrep/", "--error", "--quiet", "--metrics=off"]
         pass_filenames: false
         always_run: true

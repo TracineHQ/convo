@@ -221,7 +221,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
 - `convo inspect <session-id> | --latest [--json] [--full] [--timeline]
   [--from-message N] [--to-message M] [--max-chars N]` -- session timeline
   with inline tool calls. Accepts a UUID prefix; ambiguous prefixes list
-  candidates. `--latest` resolves the most recently started session. `--full`
+  candidates. `--latest` resolves the most recently started session, passing
+  over any dated more than five minutes ahead. `--full`
   lifts the 50-message cap. `--from-message`/`--to-message` select a 1-indexed
   inclusive range. `--max-chars` sets the per-message content and tool-call
   input limit (defaults 200 and 80, or 80 with `--timeline`); `--max-chars 0`
@@ -249,7 +250,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   counts and last-seen timestamps.
 - `convo sessions [--since SPAN] [--project P] [--limit N] [--include-sdk]
   [--include-subagents] [--format prose|json]` -- list recent sessions with
-  project, message count, entrypoint, and timestamps.
+  project, message count, entrypoint, and timestamps, newest first and any
+  dated more than five minutes ahead last.
 - `convo tag-sdk [--project P] [--max-messages N] [--min-shared N]
   [--prefix-chars N] [--dry-run] [--json]` -- fill in entrypoints the index
   could not record. First, a session with no entrypoint whose transcript is

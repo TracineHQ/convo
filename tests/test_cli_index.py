@@ -363,12 +363,33 @@ def test_index_guard_explicit_path_missing_json_returns_1(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    # An explicit --path that doesn't exist is an error, so it gets the
+    # documented error envelope rather than a guard body.
     missing = tmp_path / "does-not-exist.jsonl"
     rc = main(["index-guard", "--path", str(missing), "--json"])
     assert rc == 1
     out = capsys.readouterr().out
     envelope = json.loads(out)
-    assert envelope["guard"]["status"] == "no_log"
+    assert envelope == {
+        "schema_version": 2,
+        "error": {"message": f"path not found: {missing}"},
+    }
+
+
+@pytest.mark.usefixtures("live_db")
+def test_index_guard_no_path_no_log_json_returns_0(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("GUARD_DECISIONS_PATH", str(tmp_path / "nope.jsonl"))
+    rc = main(["index-guard", "--json"])
+    assert rc == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope == {
+        "schema_version": 2,
+        "guard": {"status": "no_log", "path": None, "inserted_rows": {}},
+    }
 
 
 @pytest.mark.usefixtures("live_db")

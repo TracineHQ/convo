@@ -89,6 +89,22 @@ def since_iso(since: timedelta | None) -> str | None:
     return cutoff.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+# How far past now a --since window reaches, for a transcript written on a
+# clock slightly ahead of this one.
+FUTURE_SKEW = timedelta(minutes=5)
+
+
+def until_iso() -> str:
+    """The upper bound that goes with `since_iso`: now, plus a little clock skew.
+
+    A --since window ends five minutes past now. Without this bound a row
+    dated later, such as a transcript written while the clock ran fast, falls
+    inside every window.
+    Same format as `since_iso`, so the TEXT comparison holds.
+    """
+    return (datetime.now(UTC) + FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 # Sessions whose entrypoint marks a programmatic run (see convo.intake.entrypoint).
 # These fragments are spliced into callers' WHERE clauses, so they can't take
 # bind parameters; the only interpolated values are module constants.
@@ -154,6 +170,15 @@ def top_level_sessions(column: str = "id") -> str:
     return f"{column} NOT LIKE '{SUBAGENT_SESSION_LIKE}'"
 
 
+def like_literal(value: str) -> str:
+    r"""Escape `value` for a LIKE pattern written with `ESCAPE '\'`.
+
+    LIKE reads `%` and `_` in a pattern as wildcards, so a value holding them
+    would match other text: `--project _` would match every project.
+    """
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class ProjectResolveError(ValueError):
     """Raised when --project cannot be resolved unambiguously."""
 
@@ -214,9 +239,13 @@ def resolve_project_path(
         msg = f"--project {value!r} is ambiguous; candidates: {candidates_str}"
         raise ProjectResolveError(msg)
 
-    # 3. Substring match anywhere
-    substring_sql = "SELECT DISTINCT project_path FROM sessions WHERE project_path LIKE ?"
-    candidates_substring = [str(r[0]) for r in conn.execute(substring_sql + scope, (f"%{name}%",))]
+    # 3. Substring match anywhere, with `%` and `_` in the value taken literally
+    substring_sql = (
+        "SELECT DISTINCT project_path FROM sessions WHERE project_path LIKE ? ESCAPE '\\'"
+    )
+    candidates_substring = [
+        str(r[0]) for r in conn.execute(substring_sql + scope, (f"%{like_literal(name)}%",))
+    ]
     if len(candidates_substring) == 1:
         return candidates_substring[0]
     if len(candidates_substring) > 1:

@@ -11,7 +11,8 @@ Wraps `convo sessions`, which emits a v2 envelope when `--format=json` is
 passed. Parses at `sessions.items[*]`. See `JSON-ENVELOPE.md` at the
 repo root for the contract.
 
-List sessions ordered by start time descending. Accepts `--project <prefix>`
+List sessions ordered by start time descending, with any dated more than five
+minutes ahead last. Accepts `--project <prefix>`
 to scope to a single project and `--since <span>` (e.g. `7d`, `2w`, `1y`)
 to limit the time window. Subagent sessions are left out unless you pass
 `--include-subagents`. Use session IDs from this output with

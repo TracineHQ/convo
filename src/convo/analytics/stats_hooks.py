@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions, since_iso
+from convo.read.filters import interactive_sessions, since_iso, until_iso
 
 if TYPE_CHECKING:
     from datetime import timedelta
@@ -58,14 +58,14 @@ def stats_hooks(
     where_parts: list[str] = []
     params: list[object] = []
     if since is not None:
-        where_parts.append("timestamp >= ?")
-        params.append(since_iso(since))
+        where_parts.append("timestamp >= ? AND timestamp <= ?")
+        params.extend((since_iso(since), until_iso()))
     if project is not None:
         where_parts.append("cwd = ?")
         params.append(project)
 
     # WHERE clause is composed from a fixed allow-list of fragments
-    # (`timestamp >= ?`, `cwd = ?`, the SDK filter); all user-supplied values
+    # (`timestamp >= ? AND timestamp <= ?`, `cwd = ?`, the SDK filter); all user-supplied values
     # are bound via `?` placeholders. Same pattern used by other stats_*.py modules.
     with contextlib.closing(open_ro(db_path)) as conn:
         sdk = interactive_sessions(conn, "session_id", include_sdk=include_sdk)

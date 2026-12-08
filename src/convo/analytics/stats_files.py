@@ -12,6 +12,7 @@ from convo.read.filters import (
     interactive_sessions,
     since_iso,
     top_level_sessions,
+    until_iso,
 )
 
 if TYPE_CHECKING:
@@ -147,8 +148,8 @@ def _filtered(
     if not include_subagents:
         where.append(top_level_sessions("s.id"))
     if cutoff is not None:
-        where.append("s.started_at IS NOT NULL AND s.started_at >= ?")
-        params.append(cutoff)
+        where.append("s.started_at IS NOT NULL AND s.started_at >= ? AND s.started_at <= ?")
+        params.extend((cutoff, until_iso()))
     if project is not None:
         where.append("s.project_path = ?")
         params.append(project)

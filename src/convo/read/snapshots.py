@@ -41,10 +41,13 @@ def _format_age(td: timedelta) -> str:
     """Format a timedelta as the largest non-zero unit (e.g. `3h ago`, `2d ago`).
 
     Uses thresholds: <60s -> Ns, <60m -> Nm, <24h -> Nh, <7d -> Nd, else Nw.
-    Negative deltas (clock skew) are clamped to 0s.
+    A negative delta is a name later than the clock (the clock ran fast when
+    the snapshot was named, or is slow now) and reads `in the future`, so the
+    skew shows instead of passing for a fresh snapshot.
     """
+    if td < timedelta(0):
+        return "in the future"
     total = int(td.total_seconds())
-    total = max(total, 0)
     if total < _SECONDS_PER_MINUTE:
         return f"{total}s ago"
     minutes = total // _SECONDS_PER_MINUTE

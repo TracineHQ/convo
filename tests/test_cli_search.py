@@ -155,6 +155,24 @@ def test_search_project_filter(
     assert all(h["project"] == "/work/foo" for h in hits)
 
 
+def test_search_empty_project_resolves_like_other_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression: `--project ''` filtered search to a project named '' and found nothing."""
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate(live)
+
+    envelopes = {}
+    for cmd in (["search", "kafka"], ["sessions"], ["summary"]):
+        assert main([*cmd, "--project", "", "--json"]) == 1
+        envelopes[cmd[0]] = json.loads(capsys.readouterr().out)
+    assert envelopes["search"] == envelopes["sessions"] == envelopes["summary"]
+    assert "--project '' is ambiguous" in envelopes["search"]["error"]["message"]
+
+
 def test_search_tool_filter(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

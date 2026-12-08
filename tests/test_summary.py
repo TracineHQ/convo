@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from convo.analytics import gather_summary
@@ -10,6 +10,12 @@ from tests._seed import seed_message, seed_source_file
 
 if TYPE_CHECKING:
     from convo.db import Database
+
+
+# Within any trailing --since window, and not in the future.
+_HOUR_AGO = datetime.now(UTC) - timedelta(hours=1)
+_RECENT = _HOUR_AGO.strftime("%Y-%m-%dT%H:%M:%SZ")
+_RECENT_END = (_HOUR_AGO + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _populate(db: Database) -> None:
@@ -31,19 +37,19 @@ def _populate(db: Database) -> None:
     db.conn.execute(
         "INSERT INTO sessions(id, source_file_id, project_path, started_at, "
         "ended_at, model) VALUES (?, ?, ?, ?, ?, ?)",
-        ("s2", sfid_b, "/proj/B", "2999-01-01T00:00:00Z", "2999-01-01T00:00:10Z", "sonnet-4"),
+        ("s2", sfid_b, "/proj/B", _RECENT, _RECENT_END, "sonnet-4"),
     )
     db.conn.commit()
     seed_message(db, "s1", mid="m1", content="run the build A")
     seed_message(db, "s2", mid="m2", content="run the build B")
     # Set message timestamps so since-filters can include them.
     db.conn.execute("UPDATE messages SET timestamp = ? WHERE id = 'm1'", ("2020-01-01T00:00:00Z",))
-    db.conn.execute("UPDATE messages SET timestamp = ? WHERE id = 'm2'", ("2999-01-01T00:00:00Z",))
+    db.conn.execute("UPDATE messages SET timestamp = ? WHERE id = 'm2'", (_RECENT,))
     db.conn.commit()
     # tool calls: 3 Bash on s1, 2 Read on s2
     rows: list[tuple[str, str, str, int, str, str]] = [
         *[(f"tcb{i}", "m1", "s1", i, "Bash", "2020-01-01T00:00:00Z") for i in range(3)],
-        *[(f"tcr{i}", "m2", "s2", i, "Read", "2999-01-01T00:00:00Z") for i in range(2)],
+        *[(f"tcr{i}", "m2", "s2", i, "Read", _RECENT) for i in range(2)],
     ]
     for tcid, mid, sid, seq, name, ts in rows:
         db.conn.execute(

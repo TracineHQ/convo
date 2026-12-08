@@ -317,14 +317,16 @@ def _persist(
         session_id=sig.session_id,
         meta_row=_subagent_meta_row(path, sig.session_id, started_at),
     )
+    # Count the rows written, not the rows sent: INSERT OR IGNORE skips a row
+    # whose id is already stored, and executemany's rowcount leaves it out.
+    inserted: dict[str, int] = {}
     for table, rows in batches.items():
-        if rows:
-            conn.executemany(INSERT_SQL[table], rows)
+        inserted[table] = conn.executemany(INSERT_SQL[table], rows).rowcount if rows else 0
     assign_positions(conn, _position_batch(conn, batches["messages"], source_file_id))
 
-    conn.execute(_UPDATE_SOURCE_FILE, (now_iso, len(batches["messages"]), source_file_id))
+    conn.execute(_UPDATE_SOURCE_FILE, (now_iso, inserted["messages"], source_file_id))
 
-    return source_file_id, {table: len(rows) for table, rows in batches.items()}
+    return source_file_id, inserted
 
 
 def _count_unknown_types(records: list[IntakeRecord]) -> dict[str, int]:

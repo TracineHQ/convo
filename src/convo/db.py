@@ -64,6 +64,8 @@ _ERR_BACKUP_NO_SPACE = (
     "(the DB plus its WAL) and {free:.1f} MiB is free"
 )
 _BYTES_PER_MIB = 1024 * 1024
+# The last time a snapshot name (`%Y%m%d-%H%M%S-%f`) can hold.
+_LAST_SNAPSHOT_TIME = datetime.max.replace(tzinfo=UTC)
 _ERR_RESTORE_SRC_MISSING = "Snapshot source does not exist: {src}"
 _ERR_RESTORE_BAD_DB = "Snapshot source is not a usable convo DB: {src} ({reason})"
 _ERR_RESTORE_FROM_FUTURE = (
@@ -235,10 +237,12 @@ def _next_snapshot_time(target_dir: Path) -> datetime:
     clock ran fast stays first until real time passes it, and `restore
     --latest` restores it over every later one. So when the clock is behind
     the newest name, the new snapshot is named just after that name instead.
+    A name at the last time the format holds has no later one, so the clock
+    names it then.
     """
     now = datetime.now(UTC)
     newest = max((s.timestamp_utc for s in list_snapshots(target_dir)), default=None)
-    if newest is not None and newest >= now:
+    if newest is not None and now <= newest < _LAST_SNAPSHOT_TIME:
         return newest + timedelta(microseconds=1)
     return now
 

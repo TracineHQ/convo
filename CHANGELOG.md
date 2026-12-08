@@ -208,10 +208,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
   message. Before, `--limit -1` listed every session, `--limit 0` listed none,
   and a bad `--since` exited 1.
-- `convo restore --latest` restores the snapshot written last. A snapshot
-  named while the clock ran fast used to stay first, and `convo snapshots`
-  showed it as `0s ago`; now a later snapshot is named after it, the listing
-  says `in the future`, and `restore --latest` warns when it picks one.
+- Each new snapshot is named after the newest one in the folder, so
+  `convo restore --latest` picks the one written last even after the clock
+  ran fast. Before, a snapshot named while the clock ran fast stayed first,
+  and `convo snapshots` showed it as `0s ago`. Snapshots that earlier versions
+  named while the clock ran fast still sort first; `convo snapshots` shows
+  them as `in the future` and `restore --latest` warns when it picks one.
 - Session durations in `stats sessions`, `summary` and `diff` are never
   negative. A clock stepped back mid-session left the last record earlier
   than the first; that session now counts as 0 seconds, as `inspect` shows it.
@@ -220,11 +222,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `stats files` message counts now count the rows actually written.
 - `convo inspect` opens a session whose id has uppercase letters, as
   `search --session` does. It lowercased what you typed, so even the exact id
-  missed; now an exact id matches as typed and a prefix ignores case.
-- `--since` windows end now, with five minutes allowed for clock skew, so a
-  session dated in the future no longer falls inside every window.
-  `inspect --latest` passes over such sessions too. `convo sessions` without
-  `--since` still lists them first, by their stored date.
+  missed; now an exact id matches as typed, then a whole id in another case,
+  then a prefix ignoring case. Ids that differ only in case are reported as
+  ambiguous unless you type one exactly.
+- `--since` windows, `diff`'s current window among them, end now, with five
+  minutes allowed for clock skew, so a session dated in the future no longer
+  falls inside every window. `inspect --latest` passes over such sessions,
+  and `convo sessions` lists them after current ones.
 - `--project`, and `search --session` and `--tool`, take `%` and `_` as plain
   characters. They were SQL wildcards, so `--project _` matched every project
   and `--project my_serv` picked `/x/my-service`.

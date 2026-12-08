@@ -117,7 +117,8 @@ def message_window(
 def resolve_session_id(db: Database, prefix: str) -> str:
     """Resolve `prefix` to an exact session id.
 
-    - Exact match wins immediately, as typed or lowercased.
+    - Exact match as typed wins immediately.
+    - Then a whole id that differs only in ASCII case, if exactly one does.
     - Otherwise treat `prefix` as a starts-with prefix, ignoring ASCII case.
     - Zero matches → `RuntimeError("no session matches <prefix>")`.
     - One match → that id.
@@ -130,18 +131,23 @@ def resolve_session_id(db: Database, prefix: str) -> str:
     ro = open_ro(db.path)
     try:
         # Exact match short-circuit.
-        for exact in dict.fromkeys((prefix, needle)):
-            row = ro.execute("SELECT id FROM sessions WHERE id = ?", (exact,)).fetchone()
-            if row is not None:
-                return str(row[0])
+        row = ro.execute("SELECT id FROM sessions WHERE id = ?", (prefix,)).fetchone()
+        if row is not None:
+            return str(row[0])
 
-        # GLOB avoids LIKE's `_`/`%` wildcard meaning; only `*` and `?` are special,
-        # neither of which can appear in a hex UUID prefix. SQLite's lower() folds
-        # ASCII letters only, which covers session ids in practice.
+        # SQLite's lower() folds ASCII letters only, which covers session ids
+        # in practice. Two ids that differ only in case are both candidates.
         rows = ro.execute(
-            "SELECT id FROM sessions WHERE lower(id) GLOB ? || '*' LIMIT ?",
+            "SELECT id FROM sessions WHERE lower(id) = ? LIMIT ?",
             (needle, _RESOLVE_LIMIT + 1),
         ).fetchall()
+        if not rows:
+            # GLOB avoids LIKE's `_`/`%` wildcard meaning; only `*` and `?` are
+            # special, neither of which can appear in a hex UUID prefix.
+            rows = ro.execute(
+                "SELECT id FROM sessions WHERE lower(id) GLOB ? || '*' LIMIT ?",
+                (needle, _RESOLVE_LIMIT + 1),
+            ).fetchall()
     finally:
         ro.close()
 

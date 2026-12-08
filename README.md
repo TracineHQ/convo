@@ -249,7 +249,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   counts and last-seen timestamps.
 - `convo sessions [--since SPAN] [--project P] [--limit N] [--include-sdk]
   [--include-subagents] [--format prose|json]` -- list recent sessions with
-  project, message count, entrypoint, and timestamps.
+  project, message count, entrypoint, and timestamps, newest first and any
+  dated in the future last.
 - `convo tag-sdk [--project P] [--max-messages N] [--min-shared N]
   [--prefix-chars N] [--dry-run] [--json]` -- fill in entrypoints the index
   could not record. First, a session with no entrypoint whose transcript is

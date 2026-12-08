@@ -1,7 +1,8 @@
 """`convo diff` — current-vs-previous window comparison.
 
 Runs the same aggregations as the `stats_*` families over two consecutive
-[lower, upper) windows of equal length and reports per-bucket deltas.
+[lower, upper) windows of one span each and reports per-bucket deltas. The
+current window also takes in the few minutes of clock skew `--since` allows.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from convo.analytics._constants import SECONDS_PER_DAY
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions, top_level_sessions
+from convo.read.filters import FUTURE_SKEW, interactive_sessions, top_level_sessions
 
 if TYPE_CHECKING:
     import sqlite3
@@ -102,6 +103,10 @@ def compute_diff(
 ) -> DiffReport:
     """Run the stats aggregations over [now-span, now) and [now-2*span, now-span).
 
+    The current window reaches `FUTURE_SKEW` past now, as every other --since
+    window does, so a transcript written on a clock slightly ahead counts in
+    both `diff` and `stats`.
+
     SDK sessions, and their subagents, are left out of every metric unless
     `include_sdk`. Session-level metrics (session count and durations,
     first-message commands, model histogram) and the transcript file count
@@ -117,7 +122,9 @@ def compute_diff(
     ro = open_ro(db.path)
     try:
         scope = _Scope.build(ro, include_sdk=include_sdk, include_subagents=include_subagents)
-        current = _window(ro, lower=cur_lower, upper=now, project=project, scope=scope)
+        current = _window(
+            ro, lower=cur_lower, upper=now + FUTURE_SKEW, project=project, scope=scope
+        )
         previous = _window(ro, lower=prev_lower, upper=cur_lower, project=project, scope=scope)
     finally:
         ro.close()

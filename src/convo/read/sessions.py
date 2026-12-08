@@ -48,11 +48,14 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
         conditions.append("s.project_path = ?")
         params.append(project)
 
+    until = until_iso()
     if since_iso is not None:
         conditions.append("s.started_at >= ? AND s.started_at <= ?")
-        params.extend((since_iso, until_iso()))
+        params.extend((since_iso, until))
 
-    params.append(limit)
+    # Sessions dated in the future (written while a clock ran fast) list after
+    # the rest, the same order `inspect --latest` picks from.
+    params.extend((until, limit))
 
     ro = open_ro(db_path)
     try:
@@ -67,7 +70,7 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
             f"       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS msg_count "
             f"FROM sessions s "
             f"{where} "
-            f"ORDER BY s.started_at DESC LIMIT ?",
+            f"ORDER BY (s.started_at IS NULL OR s.started_at > ?), s.started_at DESC LIMIT ?",
             params,
         ).fetchall()
     finally:

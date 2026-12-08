@@ -91,7 +91,7 @@ def since_iso(since: timedelta | None) -> str | None:
 
 # How far past now a --since window reaches, for a transcript written on a
 # clock slightly ahead of this one.
-_FUTURE_SKEW = timedelta(minutes=5)
+FUTURE_SKEW = timedelta(minutes=5)
 
 
 def until_iso() -> str:
@@ -101,7 +101,7 @@ def until_iso() -> str:
     a transcript written while the clock ran fast, falls inside every window.
     Same format as `since_iso`, so the TEXT comparison holds.
     """
-    return (datetime.now(UTC) + _FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return (datetime.now(UTC) + FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 # Sessions whose entrypoint marks a programmatic run (see convo.intake.entrypoint).

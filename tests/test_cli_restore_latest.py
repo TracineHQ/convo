@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 import pytest
@@ -16,7 +17,6 @@ from tests._seed import seed_source_file
 
 if TYPE_CHECKING:
     from datetime import tzinfo
-    from pathlib import Path
 
 
 def test_restore_latest_round_trip(
@@ -148,6 +148,27 @@ def test_restore_latest_after_fast_clock_picks_last_written(
         assert restored.conn is not None
         rows = restored.conn.execute("SELECT path FROM source_files ORDER BY path").fetchall()
         assert [r[0] for r in rows] == ["/v1.jsonl", "/v2.jsonl"]
+
+
+def test_backup_auto_with_a_snapshot_named_at_the_latest_possible_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No later name exists, so the new snapshot is named from the clock."""
+    live = tmp_path / "convo.db"
+    snapshot_dir = tmp_path / "snaps"
+    snapshot_dir.mkdir()
+    last_name = snapshot_dir / "convo-99991231-235959-999999.db"
+    last_name.write_bytes(b"")
+    monkeypatch.setenv("CONVO_DB", str(live))
+    monkeypatch.setenv("CONVO_BACKUP_DIR", str(snapshot_dir))
+    with Database(live) as db:
+        seed_source_file(db, path="/v1.jsonl")
+
+    assert main(["backup", "--auto", "--json"]) == 0
+    written = Path(json.loads(capsys.readouterr().out)["backup"]["snapshot_path"])
+    assert [s.path for s in list_snapshots(snapshot_dir)] == [last_name, written]
 
 
 def test_restore_latest_no_warning_for_ordinary_snapshot(

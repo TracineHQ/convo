@@ -127,9 +127,28 @@ def test_since_windows_end_now(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 @pytest.mark.usefixtures("future_dated")
-def test_plain_sessions_list_still_shows_stored_dates(capsys: pytest.CaptureFixture[str]) -> None:
+def test_plain_sessions_list_puts_future_dated_sessions_last(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     listed = _json(capsys, "sessions")["sessions"]["items"]
-    assert [s["id"] for s in listed] == [_FAR, _SOON, _PAST]
+    assert [s["id"] for s in listed] == [_PAST, _FAR, _SOON]
+    # The first row is the session `inspect --latest` opens.
+    assert _json(capsys, "inspect", "--latest")["inspect"]["session"]["id"] == listed[0]["id"]
+
+
+def test_since_window_allows_the_same_skew_in_diff(
+    projects: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    now = datetime.now(UTC)
+    _write_session(projects, _PAST, [now - timedelta(hours=1), now - timedelta(minutes=59)])
+    ahead = now + timedelta(minutes=2)
+    _write_session(projects, _SOON, [ahead, ahead + timedelta(seconds=30)])
+    _index(projects, capsys)
+
+    stats_total = _json(capsys, "stats", "sessions", "--since", "1d")["stats"]["total"]
+    diff_count = _json(capsys, "diff", "--since", "1d")["diff"]["current"]["sessions_count"]
+    assert stats_total == diff_count == 2
 
 
 def test_inspect_latest_falls_back_to_a_future_dated_session(

@@ -19,6 +19,8 @@ repos:
       - id: trailing-whitespace
       - id: mixed-line-ending
         args: [--fix=lf]
+        # .gitattributes keeps the Windows wrapper CRLF; --fix=lf would rewrite it.
+        exclude: ^bin/convo\.cmd$
 
   - repo: local
     hooks:

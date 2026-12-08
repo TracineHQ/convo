@@ -393,3 +393,32 @@ def test_restore_from_a_hard_link_to_the_staging_file_keeps_its_data(
     assert db.conn is not None
     rows = db.conn.execute("SELECT path FROM source_files").fetchall()
     assert [r[0] for r in rows] == ["/a.jsonl"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows won't unlink a file another open handle shares",
+)
+def test_restore_from_a_case_alias_of_the_staging_file_keeps_its_data(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    # On a case-insensitive filesystem the upper-case name opens the staging
+    # file but doesn't match the staging check. Restore opens the source before
+    # it clears the old staging file, so the snapshot is still what gets copied.
+    seed_source_file(db, path="/a.jsonl")
+    snap = db.backup_snapshot(tmp_path / "snaps")
+    seed_source_file(db, path="/b.jsonl")
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    shutil.copyfile(snap, staging)
+    alias = staging.with_name(staging.name.upper())
+    if not alias.exists():
+        pytest.skip("case-sensitive filesystem")
+
+    db.restore_snapshot(alias)
+
+    assert not staging.exists()
+    assert db.conn is not None
+    assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    rows = db.conn.execute("SELECT path FROM source_files").fetchall()
+    assert [r[0] for r in rows] == ["/a.jsonl"]

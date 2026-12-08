@@ -9,16 +9,13 @@ import shutil
 import sqlite3
 import stat
 import sys
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
 import pytest
 
-from convo.db import Database
+from convo.db import Database, _link_unsupported
 from tests._seed import seed_source_file
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _POSIX_ONLY = pytest.mark.skipif(
     sys.platform == "win32",
@@ -241,7 +238,17 @@ def test_backup_refuses_a_destination_that_appears_while_it_writes(
     assert _leftovers(tmp_path) == []
 
 
-_UNSUPPORTED = [errno.EPERM, errno.ENOTSUP, errno.EXDEV]
+_UNSUPPORTED = [errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EXDEV]
+
+
+def _windows_link_error(winerror: int | None) -> OSError:
+    # Python reports these CreateHardLink failures as EINVAL with `winerror`
+    # set. Setting the attribute after construction works on every platform;
+    # only the Windows type stubs declare it.
+    exc = OSError(errno.EINVAL, "link failed")
+    if winerror is not None:
+        exc.winerror = winerror  # type: ignore[attr-defined,unused-ignore]
+    return exc
 
 
 @pytest.mark.parametrize("code", _UNSUPPORTED, ids=errno.errorcode.get)
@@ -267,6 +274,66 @@ def test_backup_moves_the_snapshot_into_place_without_hard_links(
     with Database(dest) as copy:
         assert copy.conn is not None
         assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("winerror", "unsupported"),
+    [(1, True), (50, True), (5, False), (None, False)],
+    ids=["invalid-function", "not-supported", "access-denied", "no-winerror"],
+)
+def test_link_unsupported_reads_the_windows_error_code(
+    winerror: int | None,
+    unsupported: bool,  # noqa: FBT001 - pytest parameter
+) -> None:
+    assert _link_unsupported(_windows_link_error(winerror)) is unsupported
+
+
+@pytest.mark.parametrize("winerror", [1, 50], ids=["invalid-function", "not-supported"])
+def test_backup_moves_the_snapshot_into_place_on_windows_without_hard_links(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    winerror: int,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+
+    def no_hard_links(_src: Path, _dst: Path) -> None:
+        raise _windows_link_error(winerror)
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+    db.backup(dest)
+
+    assert _leftovers(tmp_path) == []
+    with Database(dest) as copy:
+        assert copy.conn is not None
+        assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_backup_without_hard_links_refuses_a_destination_the_rename_finds(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On Windows the rename itself refuses a destination that appeared after the
+    # check; that refusal gets the usual message.
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+
+    def no_hard_links(_src: Path, _dst: Path) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    def rename_finds_dest(self: Path, target: Path) -> Path:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(self), None, str(target))
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+    monkeypatch.setattr(Path, "rename", rename_finds_dest)
+    with pytest.raises(FileExistsError) as exc_info:
+        db.backup(dest)
+
+    assert str(exc_info.value) == f"Backup destination already exists: {dest}"
+    assert not os.path.lexists(dest)
+    assert _leftovers(tmp_path) == []
 
 
 def test_backup_without_hard_links_still_refuses_a_destination_that_appeared(

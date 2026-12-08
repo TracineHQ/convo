@@ -75,12 +75,23 @@ _ERR_RESTORE_FROM_STAGING = (
     "Cannot restore from the restore staging file {staging}; copy it elsewhere first"
 )
 # `os.link` errors that mean the filesystem can't hard-link, so `backup` moves
-# the snapshot into place instead. EPERM: Linux link(2) on e.g. vfat. ENOTSUP:
-# macOS msdos and exfat volumes. EOPNOTSUPP: its other spelling (same value on
-# Linux). EXDEV: a different mount, which some union filesystems report.
-_LINK_UNSUPPORTED_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV})
-# Windows: ERROR_INVALID_FUNCTION, which CreateHardLink returns on FAT volumes.
-_LINK_UNSUPPORTED_WINERRORS = frozenset({1})
+# the snapshot into place instead.
+_LINK_UNSUPPORTED_ERRNOS = frozenset(
+    {
+        errno.EPERM,  # Linux link(2) on e.g. vfat; FUSE from Linux 6.15
+        errno.ENOSYS,  # FUSE before Linux 6.15, e.g. sshfs without hard link support
+        errno.ENOTSUP,  # macOS msdos and exfat volumes
+        errno.EOPNOTSUPP,  # ENOTSUP's other spelling (the same value on Linux)
+        errno.EXDEV,  # a different mount, which some union filesystems report
+    }
+)
+# Windows `winerror` codes from CreateHardLink, which Python maps to EINVAL.
+_LINK_UNSUPPORTED_WINERRORS = frozenset(
+    {
+        1,  # ERROR_INVALID_FUNCTION: FAT volumes
+        50,  # ERROR_NOT_SUPPORTED: ReFS volumes
+    }
+)
 # Exclusive, owner-only creation that never follows a symlink at the path.
 _PRIVATE_CREATE_FLAGS: int = (
     os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
@@ -180,9 +191,9 @@ def _link_into_place(tmp_file: Path, dest: Path) -> None:
 
     A hard link never replaces anything: if any path, a symlink included, is
     already at `dest`, it fails and that path is left alone. Where the
-    filesystem has no hard links the file is moved instead, after checking
-    that `dest` is still free; the move replaces a name and never writes
-    through a symlink.
+    filesystem has no hard links the file is renamed instead, after checking
+    that `dest` is still free. The rename never writes through a symlink, and
+    on Windows it also refuses a `dest` that appeared after the check.
     """
     try:
         os.link(tmp_file, dest)
@@ -193,7 +204,10 @@ def _link_into_place(tmp_file: Path, dest: Path) -> None:
             raise
         if os.path.lexists(dest):
             raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest)) from None
-        tmp_file.replace(dest)
+        try:
+            tmp_file.rename(dest)
+        except FileExistsError:
+            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest)) from None
 
 
 def _remove_stale_staging(staging: Path) -> None:

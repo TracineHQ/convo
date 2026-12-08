@@ -996,7 +996,7 @@ def _restore_command(args: argparse.Namespace, db_path: Path) -> int:
     if args.as_json:
         print(json.dumps(_build_restore_envelope(src)))
     else:
-        print(f"restored from {src}")
+        _print_escaped(f"restored from {src}")
     return 0
 
 
@@ -1355,7 +1355,7 @@ def _migrate_backup(db: Database, *, as_json: bool) -> tuple[Path | None, str]:
     _announce_snapshot()
     backup_path = db.backup_snapshot()
     if not as_json:
-        print(f"snapshot written: {backup_path}")
+        _print_escaped(f"snapshot written: {backup_path}")
     return backup_path, "written"
 
 
@@ -2971,5 +2971,5 @@ def _print_tag_sdk(
     elif status == "nothing_to_tag":
         print("nothing to change; no snapshot written")
     else:
-        print(f"snapshot written: {backup_path}")
+        _print_escaped(f"snapshot written: {backup_path}")
         print(f"updated {updated} sessions")

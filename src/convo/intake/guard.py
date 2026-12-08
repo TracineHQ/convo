@@ -204,7 +204,7 @@ def index_guard_file(
     if path.stat().st_size == 0:
         return IndexResult(path=path, source_file_id=None, skipped_reason=_SKIP_EMPTY)
 
-    sha256, size, mtime_ns = compute_file_signature(path)
+    sha256, size, mtime_ns, _ctime_ns, _ino = compute_file_signature(path)
     sha_hex = sha256.hex()
     path_str = str(path)
     existing = conn.execute(

@@ -261,3 +261,30 @@ def test_compute_diff_project_filter_narrows_both_windows(db: Database) -> None:
 def test_compute_diff_rejects_zero_span(db: Database) -> None:
     with pytest.raises(ValueError, match="span"):
         compute_diff(db, span=timedelta(seconds=0))
+
+
+def test_compute_diff_counts_a_command_in_the_window_of_its_first_user_message(
+    db: Database,
+) -> None:
+    sfid = seed_source_file(db, path="/data/span.jsonl")
+    first_ts = _ts(timedelta(days=10))
+    later_ts = _ts(timedelta(days=1))
+    _seed_session(
+        db,
+        sid="sSpan",
+        sfid=sfid,
+        project="/proj/A",
+        started_at=first_ts,
+        ended_at=later_ts,
+        model="opus-4",
+    )
+    _seed_message_with_ts(db, sid="sSpan", mid="m0", content="first ask", timestamp=first_ts)
+    seed_message(db, "sSpan", mid="m1", content="later ask", seq=1, timestamp=later_ts)
+
+    report = compute_diff(db, span=timedelta(days=7))
+
+    assert (report.previous.commands_total, report.previous.commands_top) == (
+        1,
+        {"first ask": 1},
+    )
+    assert (report.current.commands_total, report.current.commands_top) == (0, {})

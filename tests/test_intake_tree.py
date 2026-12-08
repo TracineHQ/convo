@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
 
-from convo.db import Database
+from convo.db import SOURCE_STAT_SCHEMA_VERSION, Database
 from convo.intake import orchestrator
 from convo.intake.orchestrator import IndexReport, IndexResult, index_tree
+from convo.intake.signature import compute_file_signature
+from tests._seed import build_db_at_version
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -285,6 +290,106 @@ def test_append_that_keeps_the_mtime_is_still_indexed(db: Database, projects_dir
     assert db.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 5
 
 
+def _rewrite_in_place(path: Path, data: bytes) -> None:
+    with path.open("r+b") as fh:
+        fh.write(data)
+
+
+def _rewrite_by_rename(path: Path, data: bytes) -> None:
+    # What `sed -i` and most editors do: write a new file, rename it over the old.
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def _put_mtime_back(path: Path, before: os.stat_result) -> None:
+    """Restore the old mtime, as `touch -r` would, once the change time has moved.
+
+    Some file systems stamp ctime from a coarse clock, so a rewrite right
+    after an index can share the old ctime; a real edit made later would not.
+    """
+    for _ in range(200):
+        _set_mtime(path, before.st_mtime_ns)
+        now = path.stat()
+        if (now.st_ctime_ns, now.st_ino) != (before.st_ctime_ns, before.st_ino):
+            return
+        time.sleep(0.005)
+    pytest.fail("the rewrite never moved the file's change time or inode")
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        pytest.param(
+            _rewrite_in_place,
+            id="in_place",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="st_ctime is the creation time on Windows"
+            ),
+        ),
+        pytest.param(_rewrite_by_rename, id="renamed_over"),
+    ],
+)
+def test_same_size_rewrite_with_the_mtime_put_back_is_reindexed(
+    db: Database, tmp_path: Path, rewrite: Callable[[Path, bytes], None]
+) -> None:
+    # Someone masks a secret at the same length and keeps the timestamp.
+    sid = "55555555-5555-5555-5555-555555555555"
+    root = tmp_path / "projects"
+    path = root / "alpha" / f"{sid}.jsonl"
+    _write_jsonl(path, [_user_record("u1", sid, "the secret is ALPHA")])
+    _set_mtime(path)
+    index_tree(db, root)
+    before = path.stat()
+
+    rewrite(path, path.read_bytes().replace(b"ALPHA", b"BRAVO"))
+    _put_mtime_back(path, before)
+    after = path.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    report = index_tree(db, root)
+
+    assert (report.files_indexed, report.files_skipped_unchanged) == (1, 0)
+    assert db.conn is not None
+    stored = [row[0] for row in db.conn.execute("SELECT content FROM messages")]
+    assert stored == ["the secret is BRAVO"]
+
+
+def test_rows_without_a_stored_ctime_are_hashed_once_then_skipped_on_stat(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    # A DB indexed before migration 0009 has no ctime or inode for any file.
+    sid = "66666666-0000-0000-0000-666666666666"
+    root = tmp_path / "projects"
+    path = root / "alpha" / f"{sid}.jsonl"
+    _write_jsonl(path, [_user_record("u1", sid, "hi")])
+    _set_mtime(path)
+    db_path = tmp_path / "old.db"
+    raw = build_db_at_version(db_path, SOURCE_STAT_SCHEMA_VERSION - 1)
+    signature = compute_file_signature(path)
+    raw.execute(
+        "INSERT INTO source_files(path, size, mtime_ns, sha256, last_indexed_at) "
+        "VALUES (?, ?, ?, ?, '2026-01-01T00:00:00Z')",
+        (str(path), signature.size, signature.mtime_ns, signature.sha256.hex()),
+    )
+    raw.commit()
+    raw.close()
+    hashed = mocker.spy(orchestrator, "compute_file_signature")
+
+    # A dry run does not migrate, so it reads the old columns only.
+    with Database(db_path, migrate=False) as old:
+        dry = index_tree(old, root, dry_run=True)
+        assert old.schema_version() == SOURCE_STAT_SCHEMA_VERSION - 1
+    assert (dry.files_indexed, dry.files_skipped_unchanged, hashed.call_count) == (0, 1, 1)
+
+    with Database(db_path) as migrated:
+        first = index_tree(migrated, root)
+        second = index_tree(migrated, root)
+
+    assert (first.files_indexed, first.files_skipped_unchanged) == (0, 1)
+    assert (second.files_indexed, second.files_skipped_unchanged) == (0, 1)
+    assert hashed.call_count == 2
+
+
 def test_fresh_mtime_falls_back_to_the_hash(
     db: Database, tmp_path: Path, mocker: MockerFixture
 ) -> None:
@@ -309,7 +414,7 @@ def test_fresh_mtime_falls_back_to_the_hash(
     assert hashed.call_count == 2
 
 
-def test_index_run_checkpoints_the_wal_once_at_the_end(db: Database, tmp_path: Path) -> None:
+def test_small_index_run_checkpoints_only_at_the_end(db: Database, tmp_path: Path) -> None:
     # In WAL mode only a checkpoint writes the main DB file, so its size
     # stands still between commits unless SQLite checkpoints mid-run. A tiny
     # autocheckpoint threshold stands in for a large first index, which passed

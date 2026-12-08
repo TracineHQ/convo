@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from convo.db import SOURCE_STAT_SCHEMA_VERSION
 from convo.intake.entrypoint import INFERRED_SDK_ENTRYPOINT, session_entrypoint
 from convo.intake.mapper import INSERT_SQL, map_record, map_subagent_meta
 from convo.intake.parser import IntakeParseError, parse_file
@@ -44,8 +45,16 @@ _SKIP_DRY_RUN_UNCHANGED = "dry_run_unchanged"
 _SKIP_DRY_RUN_FORCE = "dry_run_force_reindex"
 
 _INSERT_SOURCE_FILE = (
-    "INSERT INTO source_files(path, kind, size, mtime_ns, sha256, last_indexed_at, message_count) "
-    "VALUES (?, 'transcript', ?, ?, ?, ?, 0)"
+    "INSERT INTO source_files("
+    "path, kind, size, mtime_ns, ctime_ns, ino, sha256, last_indexed_at, message_count"
+    ") VALUES (?, 'transcript', ?, ?, ?, ?, ?, ?, 0)"
+)
+_LOOKUP_SOURCE = "SELECT id, sha256, size, mtime_ns, ctime_ns, ino FROM source_files WHERE path = ?"
+# A dry run may read a DB from before migration 0009, which has no stored
+# ctime or inode. Without them no stat check passes, so each file is hashed.
+_LOOKUP_SOURCE_NO_STAT = (
+    "SELECT id, sha256, size, mtime_ns, NULL AS ctime_ns, NULL AS ino "
+    "FROM source_files WHERE path = ?"
 )
 _INSERT_SESSION = (
     "INSERT OR IGNORE INTO sessions("
@@ -59,10 +68,12 @@ _FILL_ENTRYPOINT = (
     "UPDATE sessions SET entrypoint = ? WHERE id = ? AND (entrypoint IS NULL OR entrypoint = ?)"
 )
 _UPDATE_SOURCE_FILE = "UPDATE source_files SET last_indexed_at = ?, message_count = ? WHERE id = ?"
-# A file whose content hash still matches but whose size or mtime moved (a
-# touch, a copy that kept the bytes): record the new values so the next run
+# A file whose content hash still matches but whose stat moved (a touch, a
+# chmod, a copy that kept the bytes): record the new values so the next run
 # can skip it on a stat alone.
-_UPDATE_SOURCE_STAT = "UPDATE source_files SET size = ?, mtime_ns = ? WHERE id = ?"
+_UPDATE_SOURCE_STAT = (
+    "UPDATE source_files SET size = ?, mtime_ns = ?, ctime_ns = ?, ino = ? WHERE id = ?"
+)
 _SESSION_OWNER = "SELECT source_file_id FROM sessions WHERE id = ?"
 # Stored in place of an mtime too close to the moment it was read. A same-size
 # rewrite within the file system's timestamp granularity (2 s on FAT) would
@@ -72,7 +83,7 @@ _SESSION_OWNER = "SELECT source_file_id FROM sessions WHERE id = ?"
 _UNSETTLED_MTIME = -1
 _RACY_WINDOW_NS = 3_000_000_000
 # WAL pages an index run lets build up before SQLite checkpoints (about 400 MB
-# at the default 4 KiB page); see `_checkpoint_once`.
+# at the default 4 KiB page); see `_fewer_checkpoints`.
 _RUN_WAL_AUTOCHECKPOINT = 100_000
 # Column offsets in a mapper "messages" row (see INSERT_SQL["messages"]).
 _MSG_SESSION_COL = 1
@@ -112,6 +123,8 @@ class _FileSig:
     path_str: str
     size: int
     mtime_ns: int
+    ctime_ns: int
+    ino: int
     sha_hex: str
     session_id: str
 
@@ -132,13 +145,14 @@ class _Existing:
     sha256: str | None
     size: int
     mtime_ns: int
+    # NULL on a row written before migration 0009 or by guard log intake.
+    ctime_ns: int | None
+    ino: int | None
 
 
-def _lookup_existing(conn: Any, path_str: str) -> _Existing | None:
-    row = conn.execute(
-        "SELECT id, sha256, size, mtime_ns FROM source_files WHERE path = ?",
-        (path_str,),
-    ).fetchone()
+def _lookup_existing(conn: Any, path_str: str, *, stat_columns: bool = True) -> _Existing | None:
+    sql = _LOOKUP_SOURCE if stat_columns else _LOOKUP_SOURCE_NO_STAT
+    row = conn.execute(sql, (path_str,)).fetchone()
     if row is None:
         return None
     return _Existing(
@@ -146,19 +160,29 @@ def _lookup_existing(conn: Any, path_str: str) -> _Existing | None:
         sha256=row["sha256"],
         size=int(row["size"]),
         mtime_ns=int(row["mtime_ns"]),
+        ctime_ns=row["ctime_ns"],
+        ino=row["ino"],
     )
 
 
 def _stat_matches(existing: _Existing, path: Path) -> bool:
-    """True if `path`'s size and mtime equal the recorded ones.
+    """True if `path`'s size, mtime, ctime and inode number equal the recorded ones.
 
-    Claude Code only appends to a transcript, and an append changes the size,
-    so a match means the file is as it was when indexed. Like rsync's default
-    "quick check" and git's cached stat data, this decides without reading
-    the file.
+    Claude Code only appends to a transcript, and an append changes the size.
+    A rewrite at the same size moves the change time even when the mtime is
+    put back afterwards, and a file replaced by a rename gets a new inode. So
+    a match means the file is as it was when indexed, without reading it. Git
+    compares these fields, along with owner and mode, before it trusts a
+    tracked file; rsync's default quick check uses size and mtime alone. A
+    row with no recorded ctime or inode never matches. On Windows `st_ctime`
+    is the creation time, so there an in-place rewrite that puts the mtime
+    back goes unnoticed.
     """
+    if existing.ctime_ns is None or existing.ino is None:
+        return False
     stat = path.stat()
-    return (stat.st_size, stat.st_mtime_ns) == (existing.size, existing.mtime_ns)
+    current = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+    return current == (existing.size, existing.mtime_ns, existing.ctime_ns, existing.ino)
 
 
 def _settled_mtime(mtime_ns: int) -> int:
@@ -317,7 +341,7 @@ def _persist(
     now_iso = _now_iso()
     cur = conn.execute(
         _INSERT_SOURCE_FILE,
-        (sig.path_str, sig.size, sig.mtime_ns, sig.sha_hex, now_iso),
+        (sig.path_str, sig.size, sig.mtime_ns, sig.ctime_ns, sig.ino, sig.sha_hex, now_iso),
     )
     source_file_id = int(cur.lastrowid) if cur.lastrowid is not None else 0
 
@@ -412,9 +436,9 @@ def _short_circuit(
 ) -> IndexResult | tuple[_FileSig, _Existing | None]:
     """Return an early `IndexResult` for empty/unchanged files, else compute the signature.
 
-    A recorded size and mtime that both match mean unchanged, with no read.
-    Otherwise the file is hashed: a matching hash records the new size and
-    mtime and still counts as unchanged. The stat comes before the empty
+    A recorded stat that matches (see `_stat_matches`) means unchanged, with
+    no read. Otherwise the file is hashed: a matching hash records the new
+    stat and still counts as unchanged. The stat comes before the empty
     check, which opens the file: an empty file is never recorded, so it can't
     match.
     """
@@ -424,17 +448,20 @@ def _short_circuit(
         return IndexResult(path=path, source_file_id=existing.id, skipped_reason=_SKIP_UNCHANGED)
     if _is_empty_file(path):
         return IndexResult(path=path, source_file_id=None, skipped_reason=_SKIP_EMPTY)
-    sha256, size, mtime_ns = compute_file_signature(path)
+    signature = compute_file_signature(path)
     sig = _FileSig(
         path_str=path_str,
-        size=size,
-        mtime_ns=_settled_mtime(mtime_ns),
-        sha_hex=sha256.hex(),
+        size=signature.size,
+        mtime_ns=_settled_mtime(signature.mtime_ns),
+        ctime_ns=signature.ctime_ns,
+        ino=signature.ino,
+        sha_hex=signature.sha256.hex(),
         session_id=_session_id_from_path(path),
     )
     if existing is not None and not force and existing.sha256 == sig.sha_hex:
-        if (sig.size, sig.mtime_ns) != (existing.size, existing.mtime_ns):
-            conn.execute(_UPDATE_SOURCE_STAT, (sig.size, sig.mtime_ns, existing.id))
+        current = (sig.size, sig.mtime_ns, sig.ctime_ns, sig.ino)
+        if current != (existing.size, existing.mtime_ns, existing.ctime_ns, existing.ino):
+            conn.execute(_UPDATE_SOURCE_STAT, (*current, existing.id))
             conn.commit()
         return IndexResult(path=path, source_file_id=existing.id, skipped_reason=_SKIP_UNCHANGED)
     return sig, existing
@@ -497,8 +524,9 @@ def _classify_dry_run(
     path: Path,
     *,
     full: bool,
+    stat_columns: bool,
 ) -> IndexResult:
-    existing = _lookup_existing(conn, str(path))
+    existing = _lookup_existing(conn, str(path), stat_columns=stat_columns)
     if existing is not None and not full and _stat_matches(existing, path):
         return IndexResult(
             path=path,
@@ -515,7 +543,7 @@ def _classify_dry_run(
             source_file_id=existing.id,
             skipped_reason=_SKIP_DRY_RUN_FORCE,
         )
-    if existing.sha256 == compute_file_signature(path)[0].hex():
+    if existing.sha256 == compute_file_signature(path).sha256.hex():
         return IndexResult(
             path=path,
             source_file_id=existing.id,
@@ -601,17 +629,18 @@ def _accumulate(acc: _TreeAccumulator, result: IndexResult) -> None:
 
 
 @contextmanager
-def _checkpoint_once(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> Iterator[None]:
-    """Fold the WAL back into the DB file once, after the run, not every few MB.
+def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> Iterator[None]:
+    """Checkpoint only when the WAL passes `_RUN_WAL_AUTOCHECKPOINT` pages, and once at the end.
 
     By default SQLite checkpoints whenever the WAL passes 1000 pages (about
     4 MB), writing back every page it holds and syncing the DB file. Intake
     commits once per file, and the commits keep touching the same b-tree and
     FTS5 pages, so a large first index rewrote those pages at every
-    checkpoint and its time per MB of transcript grew with the DB. The WAL
-    can now reach `_RUN_WAL_AUTOCHECKPOINT` pages during a run; readers keep
-    working. A passive checkpoint at the end never waits on a reader, and
-    closing the last connection folds in whatever it leaves.
+    checkpoint and its time per MB of transcript grew with the DB. During a
+    run the threshold is about 400 MB of WAL instead, so a large first index
+    still checkpoints, just far less often; readers keep working. A passive
+    checkpoint at the end never waits on a reader, and closing the last
+    connection folds in whatever it leaves.
     """
     if not enabled:
         yield
@@ -655,11 +684,14 @@ def index_tree(  # noqa: PLR0913
         files = discover_transcripts(projects_dir)
     acc = _TreeAccumulator()
 
+    # A dry run neither migrates nor waits for one, so it may read an older DB.
+    stat_columns = db.schema_version() >= SOURCE_STAT_SCHEMA_VERSION
+
     start_ns = time.monotonic_ns()
-    with _checkpoint_once(db.conn, acc, enabled=not dry_run):
+    with _fewer_checkpoints(db.conn, acc, enabled=not dry_run):
         for path in files:
             if dry_run:
-                result = _classify_dry_run(db.conn, path, full=full)
+                result = _classify_dry_run(db.conn, path, full=full, stat_columns=stat_columns)
             else:
                 result = index_file(db, path, force=full)
             _accumulate(acc, result)

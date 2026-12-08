@@ -144,7 +144,7 @@ CREATE TABLE "source_files" (
     sha256          TEXT,
     last_indexed_at TEXT NOT NULL,
     message_count   INTEGER NOT NULL DEFAULT 0
-) STRICT;
+, ctime_ns INTEGER, ino INTEGER) STRICT;
 
 -- table tool_calls
 CREATE TABLE tool_calls (

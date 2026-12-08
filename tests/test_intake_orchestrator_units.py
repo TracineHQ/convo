@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -22,6 +23,7 @@ from convo.intake import orchestrator as orch
 from convo.intake.orchestrator import IndexResult, index_file
 from convo.intake.parser import IntakeParseError
 from convo.intake.records import UserMessage
+from convo.intake.signature import FileSignature
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -32,6 +34,9 @@ _SHA_A = "a" * 64
 _SHA_B = "b" * 64
 _SIZE = 1234
 _MTIME_NS = 1_700_000_000_000_000_000
+_CTIME_NS = _MTIME_NS + 1_000
+_INO = 4242
+_LOOKUP_PREFIX = "SELECT id, sha256, size, mtime_ns, ctime_ns, ino FROM source_files"
 
 
 def _make_conn(mocker: MockerFixture) -> Any:
@@ -76,7 +81,7 @@ def _patch_signature(mocker: MockerFixture, sha_hex: str) -> None:
         orch,
         "compute_file_signature",
         autospec=True,
-        return_value=(sha_bytes, _SIZE, _MTIME_NS),
+        return_value=FileSignature(sha_bytes, _SIZE, _MTIME_NS, _CTIME_NS, _INO),
     )
 
 
@@ -85,15 +90,28 @@ def _patch_not_empty(mocker: MockerFixture) -> None:
 
 
 def _patch_stat_matches(mocker: MockerFixture, *, matches: bool) -> Any:
-    """Stand in for the size-and-mtime check, which stats the (fake) path."""
+    """Stand in for the stat check, which stats the (fake) path."""
     return mocker.patch.object(orch, "_stat_matches", autospec=True, return_value=matches)
 
 
 def _row(
-    file_id: int, sha_hex: str, *, size: int = _SIZE, mtime_ns: int = _MTIME_NS
+    file_id: int,
+    sha_hex: str,
+    *,
+    size: int = _SIZE,
+    mtime_ns: int = _MTIME_NS,
+    ctime_ns: int | None = _CTIME_NS,
+    ino: int | None = _INO,
 ) -> dict[str, Any]:
     """A `source_files` lookup row as `_lookup_existing` reads it."""
-    return {"id": file_id, "sha256": sha_hex, "size": size, "mtime_ns": mtime_ns}
+    return {
+        "id": file_id,
+        "sha256": sha_hex,
+        "size": size,
+        "mtime_ns": mtime_ns,
+        "ctime_ns": ctime_ns,
+        "ino": ino,
+    }
 
 
 def _executed_sql(conn: Any) -> list[str]:
@@ -126,7 +144,7 @@ def test_short_circuits_when_hash_unchanged(mocker: MockerFixture) -> None:
     # Only the SELECT lookup was issued; no BEGIN, no COMMIT, no ROLLBACK.
     sqls = _executed_sql(conn)
     assert len(sqls) == 1
-    assert sqls[0].startswith("SELECT id, sha256, size, mtime_ns FROM source_files")
+    assert sqls[0].startswith(_LOOKUP_PREFIX)
     assert not any("BEGIN EXCLUSIVE" in s for s in sqls)
     conn.commit.assert_not_called()
     conn.rollback.assert_not_called()
@@ -150,14 +168,24 @@ def test_matching_stat_skips_without_hashing(mocker: MockerFixture) -> None:
     conn.commit.assert_not_called()
 
 
-def test_moved_stat_with_same_hash_records_new_stat(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"mtime_ns": _MTIME_NS - 5},
+        {"ctime_ns": _CTIME_NS - 5},
+        {"ino": _INO + 1},
+        {"ctime_ns": None, "ino": None},
+    ],
+    ids=["mtime", "ctime", "inode", "not_recorded"],
+)
+def test_moved_stat_with_same_hash_records_new_stat(
+    mocker: MockerFixture, stored: dict[str, Any]
+) -> None:
     conn = _make_conn(mocker)
     _patch_not_empty(mocker)
     _patch_stat_matches(mocker, matches=False)
     _patch_signature(mocker, _SHA_A)
-    conn.execute.return_value = _make_cursor(
-        mocker, fetchone=_row(7, _SHA_A, mtime_ns=_MTIME_NS - 5)
-    )
+    conn.execute.return_value = _make_cursor(mocker, fetchone=_row(7, _SHA_A, **stored))
     parse_mock = mocker.patch.object(orch, "parse_file", autospec=True)
 
     result = index_file(_db(conn), _PATH)
@@ -165,8 +193,28 @@ def test_moved_stat_with_same_hash_records_new_stat(mocker: MockerFixture) -> No
     assert result.skipped_reason == "unchanged"
     parse_mock.assert_not_called()
     update = conn.execute.call_args_list[1]
-    assert update.args == (orch._UPDATE_SOURCE_STAT, (_SIZE, _MTIME_NS, 7))
+    assert update.args == (orch._UPDATE_SOURCE_STAT, (_SIZE, _MTIME_NS, _CTIME_NS, _INO, 7))
     conn.commit.assert_called_once()
+
+
+def test_stat_check_needs_every_recorded_field(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(b"{}\n")
+    st = path.stat()
+    recorded = orch._Existing(
+        id=1,
+        sha256=_SHA_A,
+        size=st.st_size,
+        mtime_ns=st.st_mtime_ns,
+        ctime_ns=st.st_ctime_ns,
+        ino=st.st_ino,
+    )
+
+    assert orch._stat_matches(recorded, path)
+    assert not orch._stat_matches(replace(recorded, ctime_ns=st.st_ctime_ns - 1), path)
+    assert not orch._stat_matches(replace(recorded, ino=st.st_ino + 1), path)
+    assert not orch._stat_matches(replace(recorded, ctime_ns=None), path)
+    assert not orch._stat_matches(replace(recorded, ino=None), path)
 
 
 def test_recent_mtime_is_recorded_as_unsettled(mocker: MockerFixture) -> None:
@@ -177,7 +225,7 @@ def test_recent_mtime_is_recorded_as_unsettled(mocker: MockerFixture) -> None:
         orch,
         "compute_file_signature",
         autospec=True,
-        return_value=(bytes.fromhex(_SHA_A), _SIZE, fresh),
+        return_value=FileSignature(bytes.fromhex(_SHA_A), _SIZE, fresh, fresh, _INO),
     )
     conn.execute.return_value = _make_cursor(mocker, fetchone=None, lastrowid=3)
     mocker.patch.object(orch, "parse_file", autospec=True, return_value=iter([_user_record()]))
@@ -187,8 +235,8 @@ def test_recent_mtime_is_recorded_as_unsettled(mocker: MockerFixture) -> None:
     insert = next(
         call for call in conn.execute.call_args_list if call.args[0] == orch._INSERT_SOURCE_FILE
     )
-    _path, size, mtime_ns, _sha, _now = insert.args[1]
-    assert (size, mtime_ns) == (_SIZE, orch._UNSETTLED_MTIME)
+    _path, size, mtime_ns, ctime_ns, ino, _sha, _now = insert.args[1]
+    assert (size, mtime_ns, ctime_ns, ino) == (_SIZE, orch._UNSETTLED_MTIME, fresh, _INO)
 
 
 # --------------------------------------------------------------------------- #
@@ -206,7 +254,7 @@ def test_first_time_index_inserts_and_commits(mocker: MockerFixture) -> None:
     other_cur = _make_cursor(mocker)
 
     def execute_side_effect(sql: str, *_args: Any, **_kwargs: Any) -> Any:
-        if sql.startswith("SELECT id, sha256, size, mtime_ns FROM source_files"):
+        if sql.startswith(_LOOKUP_PREFIX):
             return select_cur
         if sql.startswith("INSERT INTO source_files"):
             return insert_source_cur
@@ -240,11 +288,9 @@ def test_first_time_index_inserts_and_commits(mocker: MockerFixture) -> None:
     )
     params = insert_call.args[1]
     assert params[0] == str(_PATH)
-    assert params[1] == _SIZE
-    assert params[2] == _MTIME_NS
-    assert params[3] == _SHA_A
-    assert isinstance(params[4], str)
-    assert params[4]  # iso timestamp non-empty
+    assert params[1:6] == (_SIZE, _MTIME_NS, _CTIME_NS, _INO, _SHA_A)
+    assert isinstance(params[6], str)
+    assert params[6]  # iso timestamp non-empty
 
     # Two commits: one settles state before BEGIN EXCLUSIVE, one finalizes after persist.
     assert conn.commit.call_count == 2
@@ -267,7 +313,7 @@ def test_reindex_on_hash_mismatch_deletes_existing(mocker: MockerFixture) -> Non
     other_cur = _make_cursor(mocker)
 
     def execute_side_effect(sql: str, *_args: Any, **_kwargs: Any) -> Any:
-        if sql.startswith("SELECT id, sha256, size, mtime_ns FROM source_files"):
+        if sql.startswith(_LOOKUP_PREFIX):
             return select_cur
         if sql.startswith("INSERT INTO source_files"):
             return insert_source_cur
@@ -313,7 +359,7 @@ def test_parser_error_triggers_rollback(mocker: MockerFixture) -> None:
     other_cur = _make_cursor(mocker)
 
     def execute_side_effect(sql: str, *_args: Any, **_kwargs: Any) -> Any:
-        if sql.startswith("SELECT id, sha256, size, mtime_ns FROM source_files"):
+        if sql.startswith(_LOOKUP_PREFIX):
             return select_cur
         return other_cur
 
@@ -357,7 +403,7 @@ def test_persistence_database_error_triggers_rollback(mocker: MockerFixture) -> 
     # issues the session INSERT after the source_files INSERT). Targeting any
     # `INSERT OR IGNORE INTO sessions` call satisfies the "mid-write" intent.
     def execute_side_effect(sql: str, *_args: Any, **_kwargs: Any) -> Any:
-        if sql.startswith("SELECT id, sha256, size, mtime_ns FROM source_files"):
+        if sql.startswith(_LOOKUP_PREFIX):
             return select_cur
         if sql.startswith("INSERT INTO source_files"):
             return insert_source_cur
@@ -403,7 +449,7 @@ def test_classify_dry_run_emits_no_writes_for_unchanged(mocker: MockerFixture) -
 
     parse_mock = mocker.patch.object(orch, "parse_file", autospec=True)
 
-    result = orch._classify_dry_run(conn, _PATH, full=False)
+    result = orch._classify_dry_run(conn, _PATH, full=False, stat_columns=True)
 
     assert result.skipped_reason == "dry_run_unchanged"
     assert result.source_file_id == 7
@@ -411,7 +457,7 @@ def test_classify_dry_run_emits_no_writes_for_unchanged(mocker: MockerFixture) -
     sqls = _executed_sql(conn)
     # Only the SELECT lookup; no BEGIN/INSERT/UPDATE/DELETE.
     assert len(sqls) == 1
-    assert sqls[0].startswith("SELECT id, sha256, size, mtime_ns FROM source_files")
+    assert sqls[0].startswith(_LOOKUP_PREFIX)
     conn.commit.assert_not_called()
     conn.rollback.assert_not_called()
 
@@ -424,7 +470,7 @@ def test_classify_dry_run_marks_new_file(mocker: MockerFixture) -> None:
     select_cur = _make_cursor(mocker, fetchone=None)
     conn.execute.return_value = select_cur
 
-    result = orch._classify_dry_run(conn, _PATH, full=False)
+    result = orch._classify_dry_run(conn, _PATH, full=False, stat_columns=True)
 
     assert result.skipped_reason == "dry_run_new"
     assert result.source_file_id is None
@@ -448,7 +494,7 @@ def test_force_reindexes_even_when_hash_matches(mocker: MockerFixture) -> None:
     other_cur = _make_cursor(mocker)
 
     def execute_side_effect(sql: str, *_args: Any, **_kwargs: Any) -> Any:
-        if sql.startswith("SELECT id, sha256, size, mtime_ns FROM source_files"):
+        if sql.startswith(_LOOKUP_PREFIX):
             return select_cur
         if sql.startswith("INSERT INTO source_files"):
             return insert_source_cur

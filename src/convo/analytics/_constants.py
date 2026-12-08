@@ -12,6 +12,6 @@ FIRST_USER_SEQ: str = (
 For a time window, `m.seq = FIRST_USER_SEQ` lets SQLite start from the
 window's messages (idx_messages_timestamp) and look each session's minimum up
 by idx_messages_session, so the cost follows the window. Grouping every
-message by session first reads the whole history, which is cheaper only when
-there is no window.
+message by session first reads the whole history, which is cheaper when there
+is no window or the window holds most of the history.
 """

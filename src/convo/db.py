@@ -89,7 +89,7 @@ _LINK_UNSUPPORTED_ERRNOS = frozenset(
 _LINK_UNSUPPORTED_WINERRORS = frozenset(
     {
         1,  # ERROR_INVALID_FUNCTION: FAT volumes
-        50,  # ERROR_NOT_SUPPORTED: ReFS volumes
+        50,  # ERROR_NOT_SUPPORTED: older ReFS volumes
     }
 )
 # Exclusive, owner-only creation that never follows a symlink at the path.

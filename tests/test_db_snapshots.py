@@ -397,13 +397,13 @@ def test_restore_from_a_hard_link_to_the_staging_file_keeps_its_data(
 
 @pytest.mark.skipif(
     sys.platform == "win32",
-    reason="Windows won't unlink a file another open handle shares",
+    reason="Windows paths compare case-insensitively, so the staging check refuses the alias",
 )
 def test_restore_from_a_case_alias_of_the_staging_file_keeps_its_data(
     db: Database,
     tmp_path: Path,
 ) -> None:
-    # On a case-insensitive filesystem the upper-case name opens the staging
+    # On a case-insensitive POSIX filesystem (macOS) the upper-case name opens the staging
     # file but doesn't match the staging check. Restore opens the source before
     # it clears the old staging file, so the snapshot is still what gets copied.
     seed_source_file(db, path="/a.jsonl")

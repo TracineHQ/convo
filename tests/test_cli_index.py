@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -383,6 +384,7 @@ def test_index_guard_no_path_no_log_returns_0(
 
 
 @pytest.mark.usefixtures("live_db")
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
 def test_index_progress_lines_show_terminal_escapes_in_paths_as_text(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -398,6 +400,7 @@ def test_index_progress_lines_show_terminal_escapes_in_paths_as_text(
 
 
 @pytest.mark.usefixtures("live_db")
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
 def test_index_guard_shows_terminal_escapes_in_redirected_path_as_text(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

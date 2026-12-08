@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -305,6 +306,7 @@ def escaped_db(db_path: Path, tmp_path: Path) -> Path:
     return db_path
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
 def test_dry_run_prose_shows_terminal_escapes_as_text(
     escaped_db: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -317,6 +319,7 @@ def test_dry_run_prose_shows_terminal_escapes_as_text(
     assert "  sample: e\\x1b[2Js\n" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
 def test_dry_run_json_keeps_terminal_escapes_raw(
     escaped_db: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -128,6 +129,7 @@ def test_top_level_help_lists_snapshots(capsys: pytest.CaptureFixture[str]) -> N
     assert "snapshots" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no control chars in Windows file names")
 def test_snapshot_dir_with_escape_prints_as_text_in_prose_and_raw_in_json(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

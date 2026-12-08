@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -24,6 +25,16 @@ def db_path(tmp_path: Path) -> Path:
 def db(db_path: Path) -> Iterator[Database]:
     with Database(db_path) as database:
         yield database
+
+
+@pytest.fixture
+def umask_022() -> Iterator[None]:
+    """Run the test under the common 0o022 umask, where new files default to 0o644."""
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 def _ts(offset: timedelta) -> str:

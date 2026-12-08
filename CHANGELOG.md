@@ -154,6 +154,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\x1b`), so the transcript text they print can't send escape sequences to
   the terminal. Tab and newline are kept, search hits keep their `[match]`
   brackets, and JSON output is unchanged.
+- A snapshot is written in a private (`0700`) temporary directory beside its
+  destination, made `0600`, then hard-linked into place (moved, on a
+  filesystem without hard links), instead of written at its final path at the
+  umask and tightened afterwards. Directories made for snapshots are `0700`.
+  A file or symlink already at a `convo backup` destination is refused with
+  the usual "already exists" error and left alone. The restore staging file
+  is created `0600` before the snapshot is copied into it; restore refuses a
+  `<db>.restoring` that is not a regular file, and refuses to restore from
+  `<db>.restoring` itself. The plugin hooks run under `umask 077`, so
+  `~/.claude/convo-hook-errors.log` is created `0600`.
 
 ### Removed
 

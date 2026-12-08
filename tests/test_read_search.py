@@ -264,7 +264,8 @@ def test_search_perf_smoke(db: Database) -> None:
     elapsed = time.perf_counter() - start
 
     assert len(hits) >= 250  # roughly half the corpus matches
-    assert elapsed < 0.5, f"search took {elapsed:.3f}s — perf budget is 500ms"
+    budget = 0.5
+    assert elapsed < budget, f"search over 500 messages took {elapsed:.3f}s, budget {budget}s"
 
 
 # ---------------------------------------------------------------------------

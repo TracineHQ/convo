@@ -26,6 +26,9 @@ def test_excerpt_latency_within_2x_baseline(seeded_db_path: str) -> None:
 
         baseline = time_search(20)
         target = time_search(600)
-        assert target < baseline * 2 or target < 0.01, (
-            f"600-char excerpts {target:.4f}s > 2x 20-char baseline {baseline:.4f}s"
+        # Twice the 20-char baseline, with a 10 ms floor for very fast runs.
+        budget = max(baseline * 2, 0.01)
+        assert target < budget, (
+            f"600-char excerpt search took {target:.4f}s, budget {budget:.4f}s "
+            f"(2x the 20-char baseline {baseline:.4f}s, floor 0.01s)"
         )

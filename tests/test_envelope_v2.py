@@ -124,6 +124,11 @@ def test_usage_error_under_format_json_is_the_error_envelope(
         (["--json"], "the following arguments are required: cmd"),
         (["search", "kafka", "-i", "--json"], "unknown flag '-i'"),
         (["search", "kafka", "--quiet", "--json"], "unknown flag '--quiet'"),
+        # Abbreviations argparse accepts on success get the envelope too.
+        (["search", "kafka", "--js", "--limit", "0"], "--limit must be a positive integer"),
+        (["search", "kafka", "--form", "json", "--limit", "0"], "--limit must be a positive"),
+        (["search", "kafka", "--forma=json", "--limit", "0"], "--limit must be a positive"),
+        (["sessions", "--form=json", "--limit", "0"], "--limit must be a positive integer"),
     ],
 )
 def test_usage_error_envelope_carries_the_argparse_message(
@@ -166,7 +171,27 @@ def test_usage_error_exit_codes_at_the_entry_point(tmp_path: Path) -> None:
         (["projects", "--format", "--json"], True),
         # A flag's value that only looks like --json is not the flag.
         (["search", "kafka", "--tool=--json"], False),
+        # argparse accepts unambiguous abbreviations, so they count.
+        (["search", "kafka", "--js"], True),
+        (["search", "kafka", "--j"], True),
+        (["search", "kafka", "--forma=json"], True),
+        (["search", "kafka", "--fo", "json"], True),
+        (["search", "kafka", "--form", "prose"], False),
+        # `--f` is ambiguous on search (--fields, --format), and `--jsonx` is not --json.
+        (["search", "kafka", "--f", "json"], False),
+        (["search", "kafka", "--jsonx"], False),
     ],
 )
 def test_json_requested(argv: list[str], *, expected: bool) -> None:
     assert json_requested(argv) is expected
+
+
+def test_json_requested_prefixes_match_no_other_option() -> None:
+    """json_requested treats `--j...` as --json and `--fo...` as --format on every command."""
+    parser = _build_parser()
+    commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    options = set(parser._option_string_actions)
+    for sub in commands.choices.values():
+        options.update(sub._option_string_actions)
+    assert {o for o in options if o.startswith("--j")} == {"--json"}
+    assert {o for o in options if o.startswith("--fo")} == {"--format"}

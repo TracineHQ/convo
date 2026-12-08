@@ -87,20 +87,24 @@ def json_requested(argv: Sequence[str]) -> bool:
     """Return whether argv asks for JSON: `--json`, `--format json` or `--format=json`.
 
     It reads the raw arguments because a usage error stops argparse before it
-    has parsed them. As in argparse, the last `--format` wins and nothing after
-    a bare `--` is an option.
+    has parsed them. As in argparse, the last `--format` wins, nothing after a
+    bare `--` is an option, and an abbreviation such as `--js` or `--form=json`
+    counts, since argparse accepts it on success.
     """
     as_json = False
     fmt: str | None = None
     for i, arg in enumerate(argv):
         if arg == "--":
             break
-        if arg == "--json":
+        name, sep, value = arg.partition("=")
+        # `--j` and `--fo` are the shortest prefixes no other convo option shares.
+        if len(arg) >= len("--j") and "--json".startswith(arg):
             as_json = True
-        elif arg == "--format" and i + 1 < len(argv):
-            fmt = argv[i + 1]
-        elif arg.startswith("--format="):
-            fmt = arg.removeprefix("--format=")
+        elif len(name) >= len("--fo") and "--format".startswith(name):
+            if sep:
+                fmt = value
+            elif i + 1 < len(argv):
+                fmt = argv[i + 1]
     return as_json or fmt == "json"
 
 

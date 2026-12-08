@@ -717,11 +717,14 @@ Usage errors follow the same contract on every command. An unknown flag, a
 missing argument, or a flag value that fails validation (a bad `--since`,
 `--limit` or `--fields`, an unknown `--format`) returns the error envelope
 with exit 1 when `--json`, `--format json` or `--format=json` is on the
-command line. `message` is argparse's message, such as
-`argument --since: invalid --since span: '7x' (...)`. Arguments after a bare
-`--` are not flags and do not count. Without one of those flags, argparse
-prints the usage line and the message on stderr, nothing on stdout, and exits
-2.
+command line. An unambiguous abbreviation that argparse accepts counts too,
+such as `--js`, `--form json` or `--forma=json`. `message` is argparse's
+message, such as `argument --since: invalid --since span: '7x' (...)`. A
+`--json` or `--format` after a bare `--` does not count. Without one of those
+flags, nothing goes to stdout and the exit code is 2: argparse prints its
+usage line and message on stderr, and a grep-style or invented flag (such as
+`-i` or `--quiet`) prints one `convo: error: unknown flag ...` line with a
+hint.
 
 A read command on a DB older than it can query (schema 3 or earlier), or
 `convo index --no-migrate` on a DB with pending migrations, returns an error

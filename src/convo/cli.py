@@ -253,8 +253,9 @@ def _positive_int(s: str) -> int:
     """Argparse type for `--limit`: rejects zero and negatives.
 
     Returns the parsed integer if it is >= 1; otherwise raises
-    `argparse.ArgumentTypeError` so argparse exits 2 with a clean message
-    instead of silently accepting nonsense values.
+    `argparse.ArgumentTypeError` instead of silently accepting nonsense values.
+    That is a usage error: main() reports it as the error envelope with exit 1
+    under --json or --format json, and as argparse's text with exit 2 otherwise.
     """
     try:
         n = int(s)
@@ -302,7 +303,9 @@ def _fields_list(s: str) -> list[str]:
 def _non_negative_int(msg: str) -> Callable[[str], int]:
     """Build an argparse type that accepts 0 or a positive integer.
 
-    Rejections raise `argparse.ArgumentTypeError(msg)` so argparse exits 2.
+    Rejections raise `argparse.ArgumentTypeError(msg)`, a usage error that main()
+    reports as the error envelope with exit 1 under --json or --format json, and
+    as argparse's text with exit 2 otherwise.
     """
 
     def parse(s: str) -> int:

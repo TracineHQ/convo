@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +18,9 @@ from convo.read.filters import (
     since_iso,
     until_iso,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def test_parse_span_days() -> None:
@@ -277,14 +281,17 @@ def test_like_literal_escapes_wildcards_and_the_escape_character() -> None:
     assert like_literal("plain-name") == "plain-name"
 
 
-def _make_wildcard_projects_db(tmp_path) -> sqlite3.Connection:
+@pytest.fixture
+def wildcard_projects(tmp_path) -> Iterator[sqlite3.Connection]:
+    """Project paths holding `_` and `%`, beside the usual sample projects."""
     conn = _make_projects_db(tmp_path)
     conn.executemany(
         "INSERT INTO sessions VALUES (?, ?)",
         [("s5", "/x/a_pp"), ("s6", "/x/my-service"), ("s7", "/x/100%-done")],
     )
     conn.commit()
-    return conn
+    yield conn
+    conn.close()
 
 
 @pytest.mark.parametrize(
@@ -292,14 +299,14 @@ def _make_wildcard_projects_db(tmp_path) -> sqlite3.Connection:
     [("_", "/x/a_pp"), ("a_p", "/x/a_pp"), ("%-d", "/x/100%-done"), ("0%", "/x/100%-done")],
 )
 def test_resolve_substring_takes_wildcard_characters_literally(
-    tmp_path, value: str, expected: str
+    wildcard_projects: sqlite3.Connection, value: str, expected: str
 ) -> None:
-    conn = _make_wildcard_projects_db(tmp_path)
-    assert resolve_project_path(conn, value) == expected
+    assert resolve_project_path(wildcard_projects, value) == expected
 
 
 @pytest.mark.parametrize("value", ["my_serv", "x%serv", "a%p", "%%", "\\"])
-def test_resolve_substring_wildcards_match_nothing_else(tmp_path, value: str) -> None:
-    conn = _make_wildcard_projects_db(tmp_path)
+def test_resolve_substring_wildcards_match_nothing_else(
+    wildcard_projects: sqlite3.Connection, value: str
+) -> None:
     with pytest.raises(ProjectResolveError, match="matched no known project"):
-        resolve_project_path(conn, value)
+        resolve_project_path(wildcard_projects, value)

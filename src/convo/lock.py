@@ -6,6 +6,8 @@ OS-level lock on an open file (`flock` on POSIX, `msvcrt.locking` on
 Windows), so the OS drops it when the holder exits, crashed or not; a stale
 lock file on disk is harmless. `<db>.ingest.waiter.lock` works the same way
 and limits the hook's background runs to one waiting for the writer lock.
+`<db>.init.lock` serializes giving a brand-new DB its schema, and a running
+backup holds the owner lock in its temp dir.
 """
 
 from __future__ import annotations
@@ -113,3 +115,41 @@ class WaiterLock(_FileLock):
 
     def __init__(self, db_path: Path) -> None:
         super().__init__(db_path.with_name(db_path.name + ".ingest.waiter.lock"))
+
+
+class InitLock(_FileLock):
+    """Held while a process connects to a DB and, if it has no schema yet, creates it.
+
+    Every open takes it for a few milliseconds, so a read command or `backup`
+    (which take no writer lock) and `convo index` never build the schema of a
+    brand-new DB at the same time.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        super().__init__(db_path.with_name(db_path.name + ".init.lock"))
+
+
+BACKUP_OWNER_LOCK_NAME: str = "owner.lock"
+
+
+class BackupOwnerLock(_FileLock):
+    """Held by a running backup on the owner lock file in its temp dir."""
+
+    def __init__(self, tmp_dir: Path) -> None:
+        super().__init__(tmp_dir / BACKUP_OWNER_LOCK_NAME)
+
+
+def lock_is_free(path: Path) -> bool:
+    """Return whether no process holds the lock on the existing file at `path`.
+
+    The file is never created, and on POSIX a symlink at `path` is never
+    followed: a missing file raises FileNotFoundError, a symlink another OSError.
+    """
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not _try_lock(fd):
+            return False
+        _unlock(fd)
+        return True
+    finally:
+        os.close(fd)

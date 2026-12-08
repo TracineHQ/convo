@@ -560,6 +560,11 @@ Standard case (transcript ingest):
 `--no-wait`, `status` is `"busy"` (counts all zero, exit code 0) when another
 convo writer holds the lock.
 
+A storage error (a full disk, a file-size limit) stops the run instead of
+failing each remaining file: the output is the error envelope, its message
+says which transcript the run stopped at (`N of M`), and the exit code is 1.
+Files indexed before it stay indexed.
+
 `files_*` count transcript files, and a session's subagent transcripts
 (`<slug>/<session>/subagents/**/agent-*.jsonl`) are files like any other: each
 is indexed as a session named `<agent-id>.<parent-session-id>`. `--session ID`

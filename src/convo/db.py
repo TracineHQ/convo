@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
@@ -16,6 +17,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
+from convo.lock import BACKUP_OWNER_LOCK_NAME, BackupOwnerLock, InitLock, lock_is_free
 from convo.read.snapshots import list_snapshots
 
 if TYPE_CHECKING:
@@ -53,6 +55,25 @@ _ERR_MIGRATION_GAP = "Non-contiguous migration versions discovered: {versions}"
 _ERR_MIGRATION_DUP = "Duplicate migration version {version} ({first}, {second})"
 _ERR_NOT_OPEN = "Database is not open"
 _ERR_DB_UNREADABLE = "DB at {path} is not a usable SQLite file: {reason}"
+_ERR_DB_BUSY = "DB at {path} is locked by another process; try again when it finishes: {reason}"
+_ERR_DB_NO_WRITE = (
+    "Can't write to the DB at {path} or to its directory, where SQLite keeps "
+    "its -wal and -shm files; check their permissions: {reason}"
+)
+_ERR_DB_CANT_OPEN = (
+    "Can't open the DB at {path}; check that its directory exists and is accessible: {reason}"
+)
+_ERR_INIT_LOCK = "Can't take {lock} to create the schema of a new DB at {path}: {reason}"
+# Open failures that say nothing about the file's contents, by SQLite's
+# primary result code. Anything else (such as NOTADB or CORRUPT) is reported
+# as an unusable file.
+_OPEN_ERRORS_BY_CODE: dict[int, str] = {
+    _sql.SQLITE_BUSY: _ERR_DB_BUSY,
+    _sql.SQLITE_LOCKED: _ERR_DB_BUSY,
+    _sql.SQLITE_READONLY: _ERR_DB_NO_WRITE,
+    _sql.SQLITE_PERM: _ERR_DB_NO_WRITE,
+    _sql.SQLITE_CANTOPEN: _ERR_DB_CANT_OPEN,
+}
 _ERR_BACKUP_DEST_EXISTS = "Backup destination already exists: {dest}"
 _ERR_BACKUP_EMPTY_DB = (
     "Refusing to back up an empty convo DB at {path} (no indexed rows). "
@@ -100,6 +121,17 @@ _LINK_UNSUPPORTED_WINERRORS = frozenset(
 _PRIVATE_CREATE_FLAGS: int = (
     os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 )
+# `backup` writes each snapshot in a temp dir named by `tempfile.mkdtemp`: this
+# prefix and eight characters from the pattern's set. A backup holds the dir's
+# `BackupOwnerLock` while it runs, so a dir whose lock is free was left by a
+# backup that was killed.
+_BACKUP_TMP_PREFIX = ".convo-backup-"
+_BACKUP_TMP_NAME_RE = re.compile(r"\.convo-backup-[a-z0-9_]{8}")
+_BACKUP_TMP_FILE = "snapshot.db"
+# A leftover dir without a snapshot in it, or without an owner lock (an older
+# convo made it), is removed only once nothing in it has changed for this long:
+# a backup may be just starting in it.
+_STALE_BACKUP_DIR_SECONDS = 3600
 
 
 class MigrationRequiredError(RuntimeError):
@@ -270,6 +302,64 @@ def _chmod_sidecars(db_path: Path) -> None:
             sidecar.chmod(0o600)
 
 
+def _open_error(path: Path, exc: _sql.DatabaseError) -> str:
+    """Describe why opening the DB at `path` failed, by SQLite's primary result code."""
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    return _OPEN_ERRORS_BY_CODE.get(code, _ERR_DB_UNREADABLE).format(path=path, reason=exc)
+
+
+def _untouched_for(directory: Path, seconds: float) -> bool:
+    """True if neither `directory` nor anything directly in it changed in `seconds`."""
+    try:
+        newest = directory.lstat().st_mtime
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+    except OSError:
+        return False
+    return time.time() - newest > seconds
+
+
+def _backup_dir_is_stale(directory: Path) -> bool:
+    """True if no running backup owns `directory`, a backup temp dir."""
+    try:
+        if not lock_is_free(directory / BACKUP_OWNER_LOCK_NAME):
+            return False  # a running backup holds it
+    except FileNotFoundError:
+        return _untouched_for(directory, _STALE_BACKUP_DIR_SECONDS)
+    except OSError:
+        return False  # a symlink, or a file this user can't open
+    # Its owner is gone. One that got as far as writing a snapshot left it here.
+    return os.path.lexists(directory / _BACKUP_TMP_FILE) or _untouched_for(
+        directory, _STALE_BACKUP_DIR_SECONDS
+    )
+
+
+def _remove_stale_backup_dirs(parent: Path) -> None:
+    """Remove the temp dirs that killed backups left in `parent`.
+
+    Only a real directory (never a symlink) named like the ones `backup` makes
+    and, on macOS and Linux, owned by this user is removed, and only once no
+    backup owns it. Windows has no `os.getuid`, so the owner isn't checked there.
+    """
+    getuid = getattr(os, "getuid", None)
+    try:
+        with os.scandir(parent) as entries:
+            candidates = [e for e in entries if _BACKUP_TMP_NAME_RE.fullmatch(e.name)]
+    except OSError:
+        return
+    for entry in candidates:
+        try:
+            info = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(info.st_mode) or (getuid is not None and info.st_uid != getuid()):
+            continue
+        directory = Path(entry.path)
+        if _backup_dir_is_stale(directory):
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 class Database:
     """Owned SQLite connection with migration + backup helpers."""
 
@@ -295,7 +385,42 @@ class Database:
                 _ERR_SQLITE_TOO_OLD.format(found=_sql.sqlite_version),
             )
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Read commands and `backup` take no writer lock, so one can open a DB
+        # that doesn't exist yet at the same moment as `convo index`. Creating
+        # and initializing it is serialized across processes; the lock is held
+        # for milliseconds, never across a later migration.
+        init_lock = InitLock(self.path)
+        lock_error: OSError | None = None
+        try:
+            init_lock.acquire(blocking=True)
+        except OSError as exc:
+            # The lock file can't be opened (another user's file, mode 000) or
+            # the filesystem refuses flock. A DB that already has its schema
+            # still opens; `_connect_and_init` won't build a new one's.
+            lock_error = exc
+        try:
+            self._connect_and_init(init_lock.path, lock_error)
+        finally:
+            init_lock.release()
+        if self._migrate_on_open:
+            self.migrate()
+        else:
+            self._refuse_future_version(self.schema_version())
+        return self
+
+    def _connect_and_init(self, lock_path: Path, lock_error: OSError | None) -> None:
+        """Connect, apply pragmas, and give a brand-new DB its schema.
+
+        `lock_error` is why the init lock at `lock_path` couldn't be taken, or
+        None if it is held. Without it a brand-new DB is refused, not built.
+        """
         if not self.path.exists():
+            # Refuse before creating anything: openers that can't take the lock
+            # would race each other to create the file, and leave it behind.
+            if lock_error is not None:
+                raise RuntimeError(
+                    _ERR_INIT_LOCK.format(lock=lock_path, path=self.path, reason=lock_error),
+                )
             # Pre-create with 0o600 to avoid the TOCTOU window where sqlite
             # would otherwise create the file at the process umask (often 0o644)
             # before we could chmod it. Atomic perms-on-create.
@@ -315,18 +440,18 @@ class Database:
             )
         except _sql.DatabaseError as exc:
             self.close()
-            raise RuntimeError(
-                _ERR_DB_UNREADABLE.format(path=self.path, reason=exc),
-            ) from exc
+            raise RuntimeError(_open_error(self.path, exc)) from exc
         # WAL mode creates -wal / -shm sidecars at process umask; tighten them
         # to 0o600 since they hold uncommitted prompt/response data.
         _chmod_sidecars(self.path)
         self.conn.row_factory = _sql.Row
-        if self._migrate_on_open or self.schema_version() == 0:
+        if self.schema_version() == 0:
+            if lock_error is not None:
+                self.close()
+                raise RuntimeError(
+                    _ERR_INIT_LOCK.format(lock=lock_path, path=self.path, reason=lock_error),
+                )
             self.migrate()
-        else:
-            self._refuse_future_version(self.schema_version())
-        return self
 
     def close(self) -> None:
         if self.conn is not None:
@@ -415,6 +540,9 @@ class Database:
         if os.path.lexists(dest_path):
             raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest_path))
         _make_private_dirs(dest_path.parent)
+        # A backup that was killed left its temp dir, a full or partial copy
+        # of the DB, behind.
+        _remove_stale_backup_dirs(dest_path.parent)
         self._check_snapshot_space(dest_path.parent)
         # VACUUM INTO creates its file at the process umask (often 0o644) and
         # follows a symlink at its target, and some SQLite builds (Apple's)
@@ -422,14 +550,21 @@ class Database:
         # So it writes a fresh file in a private temp dir, and `dest` never
         # holds a partial snapshot (it would sort newest and be what `restore
         # --latest` picks). Only the temp dir is cleaned up, never `dest`.
-        tmp_dir = Path(tempfile.mkdtemp(prefix=".convo-backup-", dir=dest_path.parent))
+        tmp_dir = Path(tempfile.mkdtemp(prefix=_BACKUP_TMP_PREFIX, dir=dest_path.parent))
+        owner = BackupOwnerLock(tmp_dir)
         try:
-            tmp_file = tmp_dir / "snapshot.db"
+            # On a filesystem that refuses flock (some NFS and FUSE mounts) the
+            # backup runs unlocked. The sweep can't test the lock there either,
+            # so it never removes this dir while the backup runs.
+            with contextlib.suppress(OSError):
+                owner.acquire(blocking=True)
+            tmp_file = tmp_dir / _BACKUP_TMP_FILE
             # Absolute, so the name is never read as a `file:` URI.
             self.conn.execute("VACUUM INTO ?", (str(tmp_file.absolute()),))
             tmp_file.chmod(0o600)
             _link_into_place(tmp_file, dest_path)
         finally:
+            owner.release()
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _check_snapshot_space(self, target_dir: Path) -> None:

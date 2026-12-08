@@ -488,12 +488,14 @@ def _run_plugin_hook(
     *,
     hook_rc: int | None,
     event: str = "SessionEnd",
+    home: str = "with .claude",
 ) -> list[str]:
     """Run the plugin's command for `event` under sh with a fake `convo` on PATH.
 
     `hook_rc` is what the fake returns for `convo hook ...` (2 is argparse's
     exit for an unknown subcommand, i.e. a CLI older than the plugin); None
-    leaves `convo` off PATH entirely.
+    leaves `convo` off PATH entirely. `home` is "with .claude", "no .claude"
+    (HOME is `tmp_path` without a `.claude` dir) or "unset".
     """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -502,13 +504,16 @@ def _run_plugin_hook(
         fake = bin_dir / "convo"
         fake.write_text(_FAKE_CONVO, encoding="utf-8")
         fake.chmod(0o755)
-    (tmp_path / ".claude").mkdir(exist_ok=True)
+    if home == "with .claude":
+        (tmp_path / ".claude").mkdir(exist_ok=True)
     env = {
         "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin",
         "HOME": str(tmp_path),
         "FAKE_CONVO_CALLS": str(calls),
         "FAKE_HOOK_RC": str(hook_rc),
     }
+    if home == "unset":
+        del env["HOME"]
     proc = subprocess.run(  # noqa: S603 - fixed sh path, command from the repo's hooks.json
         ["/bin/sh", "-c", _plugin_hook_command(event)],
         input=_payload(),
@@ -558,6 +563,33 @@ def test_plugin_hook_creates_its_error_log_owner_only(tmp_path: Path, event: str
     _run_plugin_hook(tmp_path, hook_rc=2, event=event)
     errors = tmp_path / ".claude" / "convo-hook-errors.log"
     assert stat.S_IMODE(errors.stat().st_mode) == 0o600
+
+
+_HOOK_CALL = {"SessionEnd": "hook session-end", "PreCompact": "hook pre-compact"}
+
+
+@_POSIX_SHELL
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("event", ["SessionEnd", "PreCompact"])
+def test_plugin_hook_creates_a_missing_claude_dir_for_its_error_log(
+    tmp_path: Path,
+    event: str,
+) -> None:
+    # The shell used to fail to open the log there, skip `convo` and exit 0.
+    assert _run_plugin_hook(tmp_path, hook_rc=0, event=event, home="no .claude") == [
+        _HOOK_CALL[event]
+    ]
+    claude_dir = tmp_path / ".claude"
+    assert stat.S_IMODE(claude_dir.stat().st_mode) == 0o700
+    assert (claude_dir / "convo-hook-errors.log").read_text(encoding="utf-8") == ""
+
+
+@_POSIX_SHELL
+@pytest.mark.parametrize("event", ["SessionEnd", "PreCompact"])
+def test_plugin_hook_still_runs_convo_with_home_unset(tmp_path: Path, event: str) -> None:
+    # With no HOME there is no place for the error log, so its output is dropped.
+    assert _run_plugin_hook(tmp_path, hook_rc=0, event=event, home="unset") == [_HOOK_CALL[event]]
+    assert not (tmp_path / ".claude").exists()
 
 
 # --- index flags the hook relies on ------------------------------------------

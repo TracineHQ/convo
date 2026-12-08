@@ -100,6 +100,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays on pull requests, and the release smoke keeps one macOS cell.
 - Every release job after the build downloads the build's artifact by its ID,
   so a later job cannot replace the files that get published.
+- The release and CI builds pin hatchling and every package it needs to exact
+  versions and sha256 hashes from `.github/build-constraints.txt`
+  (`uv build --build-constraint ... --require-hashes`), so a release is built
+  with the backend the repo names, and a download that does not match fails
+  the build. Dependabot keeps the file current. `[build-system]` now asks for
+  `hatchling>=1.26`, the first release that reads `license-files` as a list;
+  it has no upper bound, so building the sdist yourself still takes any newer
+  hatchling.
 
 ### Fixed
 

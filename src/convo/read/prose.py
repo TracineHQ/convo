@@ -29,8 +29,9 @@ def escape_control_chars(text: str) -> str:
 
     Transcript text can carry terminal escape sequences (clear the screen, set
     the window title, write the clipboard); printed raw, the terminal acts on
-    them. Tab and newline are kept. Prose output only: ``json.dumps`` already
-    escapes control characters.
+    them. Tab and newline are kept. A literal ``\x`` sequence already in the
+    text is left as is, so it reads the same as an escaped control character.
+    Prose output only: ``json.dumps`` already escapes control characters.
     """
     return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 

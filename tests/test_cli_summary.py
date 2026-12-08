@@ -175,3 +175,50 @@ def test_summary_ambiguous_project_returns_error(seeded_db_path: str) -> None:
     )
     assert proc.returncode != 0
     assert "ambiguous" in (proc.stdout + proc.stderr).lower()
+
+
+_ESC_COMMAND = "build \x1b]0;pwned\x07\x1b[2J now"
+
+
+def _populate_with_escapes(path: Path) -> None:
+    with Database(path) as db:
+        sfid = seed_source_file(db, path="/data/esc.jsonl")
+        assert db.conn is not None
+        db.conn.execute(
+            "INSERT INTO sessions(id, source_file_id, project_path) VALUES ('s1', ?, '/proj/X')",
+            (sfid,),
+        )
+        db.conn.commit()
+        seed_message(db, "s1", mid="m1", content=_ESC_COMMAND)
+
+
+def test_summary_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["summary"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "build \\x1b]0;pwned\\x07\\x1b[2J now" in out
+
+
+def test_summary_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    _populate_with_escapes(live)
+
+    assert main(["summary", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    commands = json.loads(out)["summary"]["commands"]
+    assert commands["top_commands"] == [{"command": _ESC_COMMAND, "count": 1}]

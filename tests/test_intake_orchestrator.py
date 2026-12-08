@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
@@ -218,6 +219,31 @@ def test_line_over_the_limit_fails_the_file_like_a_malformed_line(
     assert _row_counts(db) == before
 
 
+def test_line_over_the_limit_on_line_one_is_never_read_whole(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The empty-file check runs before the parser; it must not read line 1 whole either.
+    limit = 256 * 1024
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", limit)
+    path = tmp_path / f"{_SESSION_ID}.jsonl"
+    long_user = json.dumps(_user_text_record("u-1", "x" * (32 * limit)), sort_keys=True)
+    path.write_text(f"{long_user}\n", encoding="utf-8")
+    del long_user
+
+    tracemalloc.start()
+    try:
+        result = index_file(db, path)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert result.error == f"Line 1 is longer than {limit} bytes"
+    assert result.error_at_line == 1
+    assert peak < 4 * limit
+
+
 def test_empty_file_returns_empty_skip(db: Database, tmp_path: Path) -> None:
     path = tmp_path / f"{_SESSION_ID}.jsonl"
     path.write_bytes(b"")
@@ -236,6 +262,29 @@ def test_blank_only_file_returns_empty_skip(db: Database, tmp_path: Path) -> Non
     result = index_file(db, path)
     assert result.skipped_reason == "empty"
     assert _row_counts(db)["source_files"] == 0
+
+
+def test_whitespace_longer_than_a_read_chunk_is_still_empty(db: Database, tmp_path: Path) -> None:
+    path = tmp_path / f"{_SESSION_ID}.jsonl"
+    path.write_bytes(b" \t\r\n" * 50_000)
+
+    result = index_file(db, path)
+    assert result.skipped_reason == "empty"
+    assert _row_counts(db)["source_files"] == 0
+
+
+def test_blank_lines_longer_than_a_read_chunk_before_content_still_index(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / f"{_SESSION_ID}.jsonl"
+    record = json.dumps(_user_text_record("u-1", "hello"), sort_keys=True)
+    path.write_text("\n" * 100_000 + f"{record}\n", encoding="utf-8")
+
+    result = index_file(db, path)
+    assert result.skipped_reason is None
+    assert result.error is None
+    assert result.inserted_rows["messages"] == 1
 
 
 def test_modified_file_reindexes_without_force(db: Database, tmp_path: Path) -> None:

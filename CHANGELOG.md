@@ -137,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `convo index` reads at most 64 MiB of a transcript line. A longer line fails
   its file the way a malformed line does (an error naming the line number,
   nothing from that file written) instead of being read whole. Prose output of
-  `convo search` and `convo inspect` (with or without `--timeline`) shows
+  `convo search`, `convo inspect` (with or without `--timeline`), and the
+  first user messages in `convo stats commands` and `convo summary` shows
   control characters from transcripts as visible escapes (ESC prints as
   `\x1b`), so the transcript text they print can't send escape sequences to
   the terminal. Tab and newline are kept, search hits keep their `[match]`

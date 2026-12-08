@@ -2012,7 +2012,7 @@ def _print_stats_commands(report: CommandsReport) -> None:
     print(f"  {'count'.rjust(count_w)}  command")
     print(f"  {'-' * count_w}  {'-' * 7}")
     for c in report.top_commands:
-        print(f"  {str(c.count).rjust(count_w)}  {c.command}")
+        print(f"  {str(c.count).rjust(count_w)}  {escape_control_chars(c.command)}")
 
 
 def _print_stats_sessions(report: SessionsReport) -> None:
@@ -2220,7 +2220,7 @@ def _print_summary_commands(report: CommandsReport) -> None:
     print(f"  {'count'.rjust(count_w)}  command")
     print(f"  {'-' * count_w}  {'-' * 7}")
     for c in top:
-        print(f"  {str(c.count).rjust(count_w)}  {c.command}")
+        print(f"  {str(c.count).rjust(count_w)}  {escape_control_chars(c.command)}")
     extra = len(report.top_commands) - len(top)
     if extra > 0:
         print(f"  --- {extra} more")

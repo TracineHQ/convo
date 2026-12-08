@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
 import sqlite3 as _sql
 import stat
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -69,6 +71,16 @@ _ERR_RESTORE_FROM_FUTURE = (
 _ERR_RESTORE_STAGING_NOT_FILE = (
     "Restore staging path {path} exists and is not a regular file; refusing to restore"
 )
+_ERR_RESTORE_FROM_STAGING = (
+    "Cannot restore from the restore staging file {staging}; copy it elsewhere first"
+)
+# `os.link` errors that mean the filesystem can't hard-link, so `backup` moves
+# the snapshot into place instead. EPERM: Linux link(2) on e.g. vfat. ENOTSUP:
+# macOS msdos and exfat volumes. EOPNOTSUPP: its other spelling (same value on
+# Linux). EXDEV: a different mount, which some union filesystems report.
+_LINK_UNSUPPORTED_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV})
+# Windows: ERROR_INVALID_FUNCTION, which CreateHardLink returns on FAT volumes.
+_LINK_UNSUPPORTED_WINERRORS = frozenset({1})
 # Exclusive, owner-only creation that never follows a symlink at the path.
 _PRIVATE_CREATE_FLAGS: int = (
     os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
@@ -154,6 +166,34 @@ def _create_private_file(path: Path) -> int:
     path is never followed or truncated.
     """
     return os.open(path, _PRIVATE_CREATE_FLAGS, 0o600)
+
+
+def _link_unsupported(exc: OSError) -> bool:
+    """True if `exc` from `os.link` means the filesystem has no hard links."""
+    if getattr(exc, "winerror", None) in _LINK_UNSUPPORTED_WINERRORS:
+        return True
+    return exc.errno in _LINK_UNSUPPORTED_ERRNOS
+
+
+def _link_into_place(tmp_file: Path, dest: Path) -> None:
+    """Give the finished snapshot `tmp_file` its final name `dest`.
+
+    A hard link never replaces anything: if any path, a symlink included, is
+    already at `dest`, it fails and that path is left alone. Where the
+    filesystem has no hard links the file is moved instead, after checking
+    that `dest` is still free; the move replaces a name and never writes
+    through a symlink.
+    """
+    try:
+        os.link(tmp_file, dest)
+    except FileExistsError:
+        raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest)) from None
+    except OSError as exc:
+        if not _link_unsupported(exc):
+            raise
+        if os.path.lexists(dest):
+            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest)) from None
+        tmp_file.replace(dest)
 
 
 def _remove_stale_staging(staging: Path) -> None:
@@ -324,28 +364,37 @@ class Database:
         return self.schema_version()
 
     def backup(self, dest: Path | str) -> None:
+        """Write a snapshot of the DB to `dest`, which must not exist yet.
+
+        The snapshot is written in a private (0o700) temp dir beside `dest`,
+        made 0o600, then hard-linked into place (moved, where the filesystem
+        has no hard links). A file or symlink already at `dest` is refused
+        with FileExistsError and left alone.
+        """
         if self.conn is None:
             raise RuntimeError(_ERR_NOT_OPEN)
         if self.conn.execute("SELECT COUNT(*) FROM source_files").fetchone()[0] == 0:
             raise RuntimeError(_ERR_BACKUP_EMPTY_DB.format(path=self.path))
         dest_path = Path(dest).expanduser()
+        if os.path.lexists(dest_path):
+            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest_path))
         _make_private_dirs(dest_path.parent)
-        # VACUUM INTO fills an existing empty file and keeps its mode (its
-        # journal takes the same mode). Left to create the file itself it uses
-        # the process umask, often 0o644, and follows a symlink at `dest`.
-        # A refusal raises here, before the cleanup below can unlink anything.
+        self._check_snapshot_space(dest_path.parent)
+        # VACUUM INTO creates its file at the process umask (often 0o644) and
+        # follows a symlink at its target, and some SQLite builds (Apple's)
+        # refuse to write into a file that already exists, even an empty one.
+        # So it writes a fresh file in a private temp dir, and `dest` never
+        # holds a partial snapshot (it would sort newest and be what `restore
+        # --latest` picks). Only the temp dir is cleaned up, never `dest`.
+        tmp_dir = Path(tempfile.mkdtemp(prefix=".convo-backup-", dir=dest_path.parent))
         try:
-            os.close(_create_private_file(dest_path))
-        except FileExistsError:
-            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest_path)) from None
-        try:
-            self._check_snapshot_space(dest_path.parent)
-            self.conn.execute("VACUUM INTO ?", (str(dest_path),))
-        except BaseException:
-            # A partial snapshot would sort newest and be what `restore
-            # --latest` picks; never leave one behind.
-            dest_path.unlink(missing_ok=True)
-            raise
+            tmp_file = tmp_dir / "snapshot.db"
+            # Absolute, so the name is never read as a `file:` URI.
+            self.conn.execute("VACUUM INTO ?", (str(tmp_file.absolute()),))
+            tmp_file.chmod(0o600)
+            _link_into_place(tmp_file, dest_path)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _check_snapshot_space(self, target_dir: Path) -> None:
         """Refuse up front if `target_dir` can't hold a copy of the DB and its WAL."""
@@ -373,6 +422,13 @@ class Database:
         src_path = Path(src).expanduser()
         if not src_path.exists():
             raise ValueError(_ERR_RESTORE_SRC_MISSING.format(src=src_path))
+        staging = self.path.with_name(f"{self.path.name}.restoring")
+        # Restore clears a leftover staging file before writing a new one, so
+        # restoring from that file would empty the live DB. Its directory is
+        # resolved but not the name itself, so a symlink planted there is left
+        # to `_remove_stale_staging` to refuse.
+        if src_path.resolve() == staging.parent.resolve() / staging.name:
+            raise ValueError(_ERR_RESTORE_FROM_STAGING.format(staging=staging))
         try:
             probe = _sql.connect(str(src_path))
             try:
@@ -397,21 +453,23 @@ class Database:
         # is preserved (never moved). Staging file is unlinked on partial failure
         # so a crashed restore never leaves orphan `.restoring` files behind.
         # It is created owner-only and written through its own fd, before the
-        # live DB is touched, so a refusal leaves everything as it was.
-        staging = self.path.with_name(f"{self.path.name}.restoring")
-        _remove_stale_staging(staging)
-        out = os.fdopen(_create_private_file(staging), "wb")
-        try:
-            self.close()
-            for suffix in ("-wal", "-shm"):
-                Path(str(self.path) + suffix).unlink(missing_ok=True)
-            with out, src_path.open("rb") as snapshot:
-                shutil.copyfileobj(snapshot, out)
-            os.replace(staging, self.path)  # noqa: PTH105 — atomic-replace; tests patch os.replace
-        except BaseException:
-            out.close()
-            staging.unlink(missing_ok=True)
-            raise
+        # live DB is touched, so a refusal leaves everything as it was. The
+        # snapshot is opened first and copied from that handle, so clearing a
+        # leftover staging file can't take the data being restored with it.
+        with src_path.open("rb") as snapshot:
+            _remove_stale_staging(staging)
+            out = os.fdopen(_create_private_file(staging), "wb")
+            try:
+                self.close()
+                for suffix in ("-wal", "-shm"):
+                    Path(str(self.path) + suffix).unlink(missing_ok=True)
+                with out:
+                    shutil.copyfileobj(snapshot, out)
+                os.replace(staging, self.path)  # noqa: PTH105 - atomic-replace; tests patch os.replace
+            except BaseException:
+                out.close()
+                staging.unlink(missing_ok=True)
+                raise
         self.open()
         _chmod_sidecars(self.path)
 

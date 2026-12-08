@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3 as _sql
 import stat
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, call
 
@@ -18,8 +19,6 @@ import pytest
 from convo.db import Database
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pytest_mock import MockerFixture
 
 
@@ -32,13 +31,20 @@ def _make_db_with_fake_conn(
     """Build a ``Database`` with an autospec'd ``sqlite3.Connection``.
 
     The fake ``execute(...).fetchone()`` returns ``(count,)`` for the
-    ``SELECT COUNT(*) FROM source_files`` probe; subsequent execute calls
-    (``VACUUM INTO ?``) are recorded but do nothing.
+    ``SELECT COUNT(*) FROM source_files`` probe; a ``VACUUM INTO ?`` call
+    writes a placeholder file at the bound path, as SQLite would.
     """
     fake_conn = mocker.create_autospec(_sql.Connection, spec_set=True, instance=True)
     fake_cursor = mocker.create_autospec(_sql.Cursor, spec_set=True, instance=True)
     fake_cursor.fetchone.return_value = (count,)
+
+    def execute(sql: str, *params: tuple[str, ...]) -> MagicMock:
+        if sql.startswith("VACUUM INTO"):
+            Path(params[0][0]).write_bytes(b"snapshot")
+        return fake_cursor
+
     fake_conn.execute.return_value = fake_cursor
+    fake_conn.execute.side_effect = execute
 
     # An open DB has a file on disk; backup sizes it for the free-space check.
     db_path.touch()
@@ -100,7 +106,7 @@ def test_backup_invokes_vacuum_into_with_dest_path_param(
     mocker: MockerFixture,
     tmp_path: Path,
 ) -> None:
-    """Success path: VACUUM INTO is called with the dest path bound as a param."""
+    """Success path: VACUUM INTO gets a fresh absolute path in a temp dir beside dest."""
     db, fake_conn = _make_db_with_fake_conn(
         mocker,
         count=1,
@@ -110,24 +116,30 @@ def test_backup_invokes_vacuum_into_with_dest_path_param(
 
     db.backup(dest)
 
-    # VACUUM INTO must have been issued with the dest path as a bound param.
+    # VACUUM INTO is issued once, with the temp file bound as a param.
     vacuum_calls = [c for c in fake_conn.execute.call_args_list if "VACUUM INTO" in c.args[0]]
     assert len(vacuum_calls) == 1
     sql, params = vacuum_calls[0].args
     assert sql == "VACUUM INTO ?"
-    assert params == (str(dest),)
+    target = Path(params[0])
+    assert target.is_absolute()
+    assert target.parent.parent == tmp_path
+    assert target.parent.name.startswith(".convo-backup-")
+    # The finished file is linked to dest and the temp dir is gone.
+    assert dest.read_bytes() == b"snapshot"
+    assert not target.parent.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions not enforced on Windows")
 @pytest.mark.usefixtures("umask_022")
-def test_backup_creates_the_destination_owner_only_before_vacuum_into(
+def test_backup_writes_into_a_fresh_path_in_an_owner_only_dir(
     mocker: MockerFixture,
     tmp_path: Path,
 ) -> None:
-    """VACUUM INTO writes into an empty file that is already 0o600.
+    """VACUUM INTO creates its own file, at the umask, inside a 0o700 temp dir.
 
-    Left to VACUUM INTO, the file would be created at the process umask and
-    sit readable by others while the snapshot is written.
+    Nothing exists at its target beforehand (some SQLite builds refuse an
+    existing file, even an empty one) and dest does not exist yet.
     """
     db, fake_conn = _make_db_with_fake_conn(
         mocker,
@@ -135,20 +147,23 @@ def test_backup_creates_the_destination_owner_only_before_vacuum_into(
         db_path=tmp_path / "convo.db",
     )
     dest = tmp_path / "snap.db"
-    seen: list[tuple[int, int]] = []
-    count_cursor: MagicMock = fake_conn.execute.return_value
+    seen: list[tuple[bool, int, bool]] = []
+    write = fake_conn.execute.side_effect
 
-    def record(sql: str, *_params: object) -> MagicMock:
-        if "VACUUM INTO" in sql:
-            info = dest.lstat()
-            seen.append((stat.S_IMODE(info.st_mode), info.st_size))
-        return count_cursor
+    def record(sql: str, *params: tuple[str, ...]) -> MagicMock:
+        if sql.startswith("VACUUM INTO"):
+            target = Path(params[0][0])
+            dir_mode = stat.S_IMODE(target.parent.stat().st_mode)
+            seen.append((target.exists(), dir_mode, dest.exists()))
+        result: MagicMock = write(sql, *params)
+        return result
 
     fake_conn.execute.side_effect = record
 
     db.backup(dest)
 
-    assert seen == [(0o600, 0)]
+    assert seen == [(False, 0o700, False)]
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
 
 
 def test_backup_raises_not_open_when_conn_is_none(tmp_path: Path) -> None:

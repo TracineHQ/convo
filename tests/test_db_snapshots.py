@@ -329,3 +329,67 @@ def test_restore_replaces_a_staging_file_a_killed_restore_left(
     assert db.conn is not None
     rows = db.conn.execute("SELECT path FROM source_files").fetchall()
     assert [r[0] for r in rows] == ["/a.jsonl"]
+
+
+@pytest.mark.parametrize(
+    "via_symlink",
+    [
+        pytest.param(False, id="staging-path"),
+        pytest.param(
+            True,
+            id="symlink-to-staging",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges"),
+        ),
+    ],
+)
+def test_restore_refuses_the_staging_file_as_its_source(
+    db: Database,
+    tmp_path: Path,
+    *,
+    via_symlink: bool,
+) -> None:
+    seed_source_file(db, path="/keep.jsonl")
+    snap = db.backup_snapshot(tmp_path / "snaps")
+    seed_source_file(db, path="/later.jsonl")
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    shutil.copyfile(snap, staging)
+    staging_bytes = staging.read_bytes()
+    src = staging
+    if via_symlink:
+        src = tmp_path / "pointer.db"
+        src.symlink_to(staging)
+
+    with pytest.raises(ValueError, match="copy it elsewhere first"):
+        db.restore_snapshot(src)
+
+    assert staging.read_bytes() == staging_bytes
+    assert db.conn is not None
+    rows = db.conn.execute("SELECT path FROM source_files ORDER BY path").fetchall()
+    assert [r[0] for r in rows] == ["/keep.jsonl", "/later.jsonl"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows won't unlink a file another open handle shares",
+)
+def test_restore_from_a_hard_link_to_the_staging_file_keeps_its_data(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    # A hard link to the staging file is another path, so the staging check lets
+    # it through; restore must still copy the snapshot it holds.
+    seed_source_file(db, path="/a.jsonl")
+    snap = db.backup_snapshot(tmp_path / "snaps")
+    seed_source_file(db, path="/b.jsonl")
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    shutil.copyfile(snap, staging)
+    src = tmp_path / "same-inode.db"
+    os.link(staging, src)
+
+    db.restore_snapshot(src)
+
+    assert src.read_bytes() == snap.read_bytes()
+    assert not staging.exists()
+    assert db.conn is not None
+    rows = db.conn.execute("SELECT path FROM source_files").fetchall()
+    assert [r[0] for r in rows] == ["/a.jsonl"]

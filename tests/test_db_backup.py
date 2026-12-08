@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -92,7 +93,8 @@ def test_backup_removes_a_partial_snapshot_when_the_copy_fails(
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         db.backup(dest)
     db.conn.set_progress_handler(None, 0)
-    assert not dest.exists()
+    assert not os.path.lexists(dest)
+    assert _leftovers(tmp_path) == []
 
 
 def test_backup_refuses_when_the_destination_lacks_space(
@@ -115,41 +117,27 @@ def test_backup_refuses_when_the_destination_lacks_space(
     assert not dest.exists()
 
 
-@_POSIX_ONLY
-@pytest.mark.usefixtures("umask_022")
-def test_vacuum_into_keeps_the_mode_of_an_empty_file_created_first(tmp_path: Path) -> None:
-    # `backup` relies on this: VACUUM INTO fills an existing empty file and
-    # neither recreates it nor widens its mode.
-    src = sqlite3.connect(tmp_path / "src.db")
-    src.execute("CREATE TABLE t(x)")
-    src.executemany("INSERT INTO t VALUES (?)", [("row",)] * 100)
-    src.commit()
-    dest = tmp_path / "snap.db"
-    os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-
-    src.execute("VACUUM INTO ?", (str(dest),))
-    src.close()
-
-    assert _mode(dest) == 0o600
-    out = sqlite3.connect(dest)
-    try:
-        assert out.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert out.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 100
-    finally:
-        out.close()
+def _leftovers(directory: Path) -> list[str]:
+    """Names convo's backup temp dirs use; none may survive a backup."""
+    return sorted(p.name for p in directory.iterdir() if p.name.startswith(".convo-backup-"))
 
 
 @_POSIX_ONLY
 @pytest.mark.usefixtures("umask_022")
-def test_backup_snapshot_is_owner_only_while_it_is_written(db: Database, tmp_path: Path) -> None:
+def test_backup_writes_in_a_private_temp_dir_and_links_a_0600_snapshot(
+    db: Database,
+    tmp_path: Path,
+) -> None:
     seed_source_file(db, path="/seed/a.jsonl")
     assert db.conn is not None
     dest = tmp_path / "snap.db"
-    seen: dict[str, set[int]] = {}
+    seen_dirs: set[int] = set()
+    dest_seen_during_write: list[bool] = []
 
     def observe() -> int:
-        for path in tmp_path.glob("snap.db*"):
-            seen.setdefault(path.name, set()).add(_mode(path))
+        for path in tmp_path.glob(".convo-backup-*"):
+            seen_dirs.add(_mode(path))
+        dest_seen_during_write.append(os.path.lexists(dest))
         return 0
 
     db.conn.set_progress_handler(observe, 1)
@@ -158,13 +146,15 @@ def test_backup_snapshot_is_owner_only_while_it_is_written(db: Database, tmp_pat
     finally:
         db.conn.set_progress_handler(None, 0)
 
-    assert seen["snap.db"] == {0o600}
-    # VACUUM INTO's journal takes the snapshot's mode.
-    assert all(modes == {0o600} for modes in seen.values()), seen
+    assert seen_dirs == {0o700}
+    assert not any(dest_seen_during_write)
     assert _mode(dest) == 0o600
+    assert _leftovers(tmp_path) == []
     with Database(dest) as copy:
         assert copy.conn is not None
         assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        rows = copy.conn.execute("SELECT path FROM source_files").fetchall()
+        assert [r[0] for r in rows] == ["/seed/a.jsonl"]
 
 
 @_POSIX_ONLY
@@ -178,14 +168,27 @@ def test_backup_creates_missing_dirs_owner_only(db: Database, tmp_path: Path) ->
     assert _mode(dest) == 0o600
 
 
-def test_backup_leaves_an_existing_destination_untouched(db: Database, tmp_path: Path) -> None:
+@pytest.mark.parametrize("content", [b"", b"not mine"], ids=["empty", "non-empty"])
+def test_backup_leaves_an_existing_destination_untouched(
+    db: Database,
+    tmp_path: Path,
+    content: bytes,
+) -> None:
     seed_source_file(db, path="/seed/a.jsonl")
     dest = tmp_path / "snap.db"
-    dest.write_bytes(b"not mine")
+    dest.write_bytes(content)
+    before = dest.stat()
     with pytest.raises(FileExistsError) as exc_info:
         db.backup(dest)
     assert str(exc_info.value) == f"Backup destination already exists: {dest}"
-    assert dest.read_bytes() == b"not mine"
+    assert dest.read_bytes() == content
+    after = dest.stat()
+    assert (after.st_ino, after.st_mode, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_mode,
+        before.st_mtime_ns,
+    )
+    assert _leftovers(tmp_path) == []
 
 
 @_POSIX_ONLY
@@ -212,3 +215,95 @@ def test_backup_refuses_a_symlink_at_the_destination(
         assert target.read_bytes() == b""
     else:
         assert not target.exists()
+    assert _leftovers(tmp_path) == []
+
+
+def test_backup_refuses_a_destination_that_appears_while_it_writes(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The hard link fails with EEXIST rather than replacing what showed up.
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+    real_link = os.link
+
+    def plant_then_link(src: Path, dst: Path) -> None:
+        dst.write_bytes(b"planted")
+        real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", plant_then_link)
+    with pytest.raises(FileExistsError) as exc_info:
+        db.backup(dest)
+
+    assert str(exc_info.value) == f"Backup destination already exists: {dest}"
+    assert dest.read_bytes() == b"planted"
+    assert _leftovers(tmp_path) == []
+
+
+_UNSUPPORTED = [errno.EPERM, errno.ENOTSUP, errno.EXDEV]
+
+
+@pytest.mark.parametrize("code", _UNSUPPORTED, ids=errno.errorcode.get)
+def test_backup_moves_the_snapshot_into_place_without_hard_links(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+
+    def no_hard_links(src: Path, dst: Path) -> None:
+        raise OSError(code, os.strerror(code), str(src), None, str(dst))
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+    db.backup(dest)
+
+    assert not dest.is_symlink()
+    if sys.platform != "win32":
+        assert _mode(dest) == 0o600
+    assert _leftovers(tmp_path) == []
+    with Database(dest) as copy:
+        assert copy.conn is not None
+        assert copy.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_backup_without_hard_links_still_refuses_a_destination_that_appeared(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+
+    def plant_then_fail(_src: Path, dst: Path) -> None:
+        dst.write_bytes(b"planted")
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(os, "link", plant_then_fail)
+    with pytest.raises(FileExistsError) as exc_info:
+        db.backup(dest)
+
+    assert str(exc_info.value) == f"Backup destination already exists: {dest}"
+    assert dest.read_bytes() == b"planted"
+    assert _leftovers(tmp_path) == []
+
+
+def test_backup_raises_other_link_errors_and_cleans_up(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest = tmp_path / "snap.db"
+
+    def denied(_src: Path, _dst: Path) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(os, "link", denied)
+    with pytest.raises(PermissionError):
+        db.backup(dest)
+
+    assert not os.path.lexists(dest)
+    assert _leftovers(tmp_path) == []

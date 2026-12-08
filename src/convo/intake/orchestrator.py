@@ -129,9 +129,10 @@ def _delete_existing(conn: Any, source_file_id: int) -> None:
 def _is_empty_file(path: Path) -> bool:
     if path.stat().st_size == 0:
         return True
+    # Fixed-size chunks, not lines: a huge first line must not be read whole.
     with path.open("rb") as fh:
-        for raw in fh:
-            if raw.strip():
+        while chunk := fh.read(1 << 16):
+            if chunk.strip():
                 return False
     return True
 

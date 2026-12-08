@@ -144,6 +144,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example uses `--format json`.
 - `LICENSE` is the official Apache 2.0 text again. Sections 6 and 9 had been
   reworded.
+- `convo index` reads at most 64 MiB of a transcript line. A longer line fails
+  its file the way a malformed line does (an error naming the line number,
+  nothing from that file written) instead of being read whole. Prose output of
+  `convo search`, `convo inspect` (with or without `--timeline`), the first
+  user messages in `convo stats commands` and `convo summary`, and the name
+  column of `convo diff` (first user messages, tool and model names) shows
+  control characters from transcripts as visible escapes (ESC prints as
+  `\x1b`), so the transcript text they print can't send escape sequences to
+  the terminal. Tab and newline are kept, search hits keep their `[match]`
+  brackets, and JSON output is unchanged.
 
 ### Removed
 

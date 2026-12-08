@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
 
+from convo.intake import parser
 from convo.intake.parser import IntakeParseError, parse_file, parse_line
 from convo.intake.records import (
     AssistantMessage,
@@ -476,3 +478,56 @@ def test_intake_parse_error_carries_reason() -> None:
     assert err.lineno == 3
     assert err.reason == "bad thing"
     assert str(err) == "bad thing"
+
+
+def test_parse_file_reports_a_line_over_the_limit_like_a_malformed_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    long_line = json.dumps({"type": "user", "message": {"content": "x" * 300}})
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", 200)
+    path = tmp_path / "long.jsonl"
+    first = '{"type": "last-prompt"}'
+    path.write_text(f"{first}\n{long_line}\n{_ASSISTANT_TEXT}\n", encoding="utf-8")
+
+    iterator = parse_file(path)
+    assert isinstance(next(iterator), OtherRecord)
+    with pytest.raises(IntakeParseError) as excinfo:
+        next(iterator)
+    assert excinfo.value.lineno == 2
+    assert excinfo.value.reason == "Line 2 is longer than 200 bytes"
+    assert excinfo.value.line == ""
+
+
+def test_parse_file_accepts_a_line_at_the_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "edge.jsonl"
+    line = f"{_USER_STRING}\n".encode()
+    path.write_bytes(line)
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", len(line))
+    (record,) = parse_file(path)
+    assert isinstance(record, UserMessage)
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", len(line) - 1)
+    with pytest.raises(IntakeParseError, match="longer than"):
+        list(parse_file(path))
+
+
+def test_parse_file_reads_no_more_of_a_long_line_than_the_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limit = 256 * 1024
+    monkeypatch.setattr(parser, "MAX_LINE_BYTES", limit)
+    path = tmp_path / "huge.jsonl"
+    path.write_bytes(b'{"type": "user", "x": "' + b"a" * (32 * limit) + b'"}\n')
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(IntakeParseError, match="longer than"):
+            list(parse_file(path))
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * limit

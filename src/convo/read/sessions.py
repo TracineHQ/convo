@@ -53,8 +53,8 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
         conditions.append("s.started_at >= ? AND s.started_at <= ?")
         params.extend((since_iso, until))
 
-    # Sessions dated in the future (written while a clock ran fast) list after
-    # the rest, the same order `inspect --latest` picks from.
+    # Sessions dated more than five minutes ahead (written while a clock ran
+    # fast) list after the rest, the same order `inspect --latest` picks from.
     params.extend((until, limit))
 
     ro = open_ro(db_path)

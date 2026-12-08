@@ -175,8 +175,9 @@ def resolve_latest_session(db: Database) -> str:
     """
     ro = open_ro(db.path)
     try:
-        # The first ORDER BY term is 0 for a start time up to now and 1 for a
-        # future or NULL one. started_at DESC then picks the newest in the
+        # The first ORDER BY term is 0 for a start time up to until_iso() (now
+        # plus five minutes) and 1 for a later or NULL one. started_at DESC
+        # then picks the newest in the
         # group, and sorts NULLs after the future-dated rows.
         row = ro.execute(
             "SELECT id FROM sessions WHERE id NOT LIKE ? "

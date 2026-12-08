@@ -97,8 +97,9 @@ FUTURE_SKEW = timedelta(minutes=5)
 def until_iso() -> str:
     """The upper bound that goes with `since_iso`: now, plus a little clock skew.
 
-    A --since window ends now. Without this bound a row dated later, such as
-    a transcript written while the clock ran fast, falls inside every window.
+    A --since window ends five minutes past now. Without this bound a row
+    dated later, such as a transcript written while the clock ran fast, falls
+    inside every window.
     Same format as `since_iso`, so the TEXT comparison holds.
     """
     return (datetime.now(UTC) + FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%S.%fZ")

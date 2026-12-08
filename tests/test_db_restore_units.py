@@ -81,8 +81,9 @@ def test_restore_call_sequence_copy_replace(
         side_effect=fake_replace,
     )
 
-    # Single parent recorder for ordered mock_calls inspection.
-    parent = MagicMock()
+    # Single parent recorder for ordered mock_calls inspection. It records only
+    # the two mocks attached below, so spec_set names exactly those.
+    parent = MagicMock(spec_set=["copy", "replace"])
     parent.attach_mock(copy_mock, "copy")
     parent.attach_mock(replace_mock, "replace")
 

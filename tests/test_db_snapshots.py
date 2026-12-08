@@ -152,7 +152,7 @@ def test_restore_unlinks_sidecars_before_replace(
         observed["shm_existed_at_replace"] = shm_path.exists()
         real_replace(src, dst)
 
-    with patch.object(os, "replace", side_effect=spy_replace):
+    with patch.object(os, "replace", autospec=True, side_effect=spy_replace):
         db.restore_snapshot(snap)
 
     assert observed["wal_existed_at_replace"] is False
@@ -242,7 +242,7 @@ def test_restore_staging_is_owner_only_while_it_is_written(
         real_copy(fsrc, fdst)
         modes.append(stat.S_IMODE(staging.lstat().st_mode))
 
-    with patch.object(shutil, "copyfileobj", spy_copy):
+    with patch.object(shutil, "copyfileobj", autospec=True, side_effect=spy_copy):
         db.restore_snapshot(snap)
 
     assert modes == [0o600, 0o600]

@@ -93,7 +93,8 @@ repos:
     hooks:
       - id: semgrep
         # Local rules only. Any finding fails the hook (--error), whatever its
-        # severity. With no .semgrepignore, semgrep skips tests/ by default.
+        # severity. The committed .semgrepignore keeps tests/ in scope, which
+        # semgrep's default ignore list would skip.
         args: ["--config=.semgrep/", "--error", "--quiet", "--metrics=off"]
         pass_filenames: false
         always_run: true

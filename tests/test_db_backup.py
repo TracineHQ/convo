@@ -8,14 +8,19 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
+from convo import lock as convo_lock
 from convo.db import Database, _link_unsupported
+from convo.lock import BACKUP_OWNER_LOCK_NAME, BackupOwnerLock
 from tests._seed import seed_source_file
 
 if TYPE_CHECKING:
@@ -415,3 +420,179 @@ def test_backup_raises_other_link_errors_and_cleans_up(
 
     assert not os.path.lexists(dest)
     assert _leftovers(tmp_path) == []
+
+
+# --- temp dirs that killed backups left behind ---------------------------------
+
+# Runs a backup that stops once its snapshot is written, before it is linked
+# into place, so the test can kill it there.
+_STALLED_BACKUP = """\
+import sys
+import time
+
+from convo import db as convo_db
+from convo.db import Database
+
+
+def stall(_tmp_file, _dest):
+    print("snapshot written", flush=True)
+    time.sleep(120)
+
+
+convo_db._link_into_place = stall
+with Database(sys.argv[1], migrate=False) as db:
+    db.backup(sys.argv[2])
+"""
+
+
+def _make_leftover(
+    parent: Path,
+    *,
+    owner_lock: bool = True,
+    snapshot: bool = True,
+    age_seconds: float = 0.0,
+) -> Path:
+    """Make a backup temp dir as a killed backup leaves it, `age_seconds` old."""
+    path = Path(tempfile.mkdtemp(prefix=".convo-backup-", dir=parent))
+    if owner_lock:
+        (path / BACKUP_OWNER_LOCK_NAME).write_bytes(b"")
+    if snapshot:
+        (path / "snapshot.db").write_bytes(b"partial copy")
+    if age_seconds:
+        stamp = time.time() - age_seconds
+        for child in path.iterdir():
+            os.utime(child, (stamp, stamp))
+        os.utime(path, (stamp, stamp))
+    return path
+
+
+@_POSIX_ONLY
+def test_backup_removes_the_temp_dir_of_a_backup_that_was_killed(
+    db: Database,
+    db_path: Path,
+    tmp_path: Path,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    script = tmp_path / "stalled_backup.py"
+    script.write_text(_STALLED_BACKUP, encoding="utf-8")
+    proc = subprocess.Popen(  # noqa: S603 - sys.executable + a script this test wrote
+        [sys.executable, str(script), str(db_path), str(tmp_path / "killed.db")],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        assert proc.stdout.readline() == "snapshot written\n"
+    finally:
+        proc.kill()
+        proc.communicate(timeout=30)
+    assert len(_leftovers(tmp_path)) == 1
+
+    db.backup(tmp_path / "next.db")
+
+    assert _leftovers(tmp_path) == []
+    assert not (tmp_path / "killed.db").exists()
+    assert (tmp_path / "next.db").exists()
+
+
+def test_backup_keeps_the_temp_dir_of_a_backup_still_running(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    running = _make_leftover(tmp_path)
+    owner = BackupOwnerLock(running)
+    assert owner.acquire(blocking=False)
+    try:
+        db.backup(tmp_path / "snap.db")
+    finally:
+        owner.release()
+    assert _leftovers(tmp_path) == [running.name]
+
+
+def test_backup_removes_a_temp_dir_without_an_owner_lock_only_once_it_is_old(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    # An older convo took no owner lock, so only age says its backup is gone.
+    seed_source_file(db, path="/seed/a.jsonl")
+    old = _make_leftover(tmp_path, owner_lock=False, age_seconds=2 * 3600)
+    recent = _make_leftover(tmp_path, owner_lock=False, age_seconds=60)
+    db.backup(tmp_path / "snap.db")
+    assert not old.exists()
+    assert _leftovers(tmp_path) == [recent.name]
+
+
+def test_backup_keeps_a_recent_temp_dir_with_no_snapshot_in_it(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    # Its backup may be starting: it has made the lock file but not locked it yet.
+    seed_source_file(db, path="/seed/a.jsonl")
+    starting = _make_leftover(tmp_path, snapshot=False)
+    db.backup(tmp_path / "snap.db")
+    assert _leftovers(tmp_path) == [starting.name]
+
+
+@_POSIX_ONLY
+def test_backup_removes_only_real_dirs_with_its_exact_temp_name(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    target = _make_leftover(elsewhere)
+    (tmp_path / ".convo-backup-abcd1234").symlink_to(target)
+    for name in (".convo-backup-mine", ".convo-backup-ABCDEFGH", ".convo-backup-abcd12345"):
+        lookalike = _make_leftover(tmp_path)
+        lookalike.rename(tmp_path / name)
+    (tmp_path / ".convo-backup-file0000").write_bytes(b"not a dir")
+
+    db.backup(tmp_path / "snap.db")
+
+    assert _leftovers(tmp_path) == [
+        ".convo-backup-ABCDEFGH",
+        ".convo-backup-abcd1234",
+        ".convo-backup-abcd12345",
+        ".convo-backup-file0000",
+        ".convo-backup-mine",
+    ]
+    assert (target / "snapshot.db").exists()
+
+
+@_POSIX_ONLY
+def test_backup_keeps_temp_dirs_owned_by_another_user(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    theirs = _make_leftover(tmp_path)
+    someone_else = os.getuid() + 1
+    monkeypatch.setattr(os, "getuid", lambda: someone_else)
+    db.backup(tmp_path / "snap.db")
+    assert _leftovers(tmp_path) == [theirs.name]
+
+
+def test_backup_runs_where_the_filesystem_refuses_flock(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Some NFS and FUSE mounts answer flock with ENOTSUP. The DB is already
+    # open, so every lock this backup tries is in the destination directory.
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest_dir = tmp_path / "mount"
+    dest_dir.mkdir()
+    other = _make_leftover(dest_dir)
+
+    def refuse_flock(_fd: int) -> bool:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(convo_lock, "_try_lock", refuse_flock)
+    db.backup(dest_dir / "snap.db")
+
+    assert (dest_dir / "snap.db").exists()
+    # Its lock can't be tested there, so another backup's dir may be in use.
+    assert _leftovers(dest_dir) == [other.name]

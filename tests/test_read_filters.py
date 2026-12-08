@@ -4,12 +4,23 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
 from convo.read import filters as _filters_mod
-from convo.read.filters import ProjectResolveError, parse_span, resolve_project_path, since_iso
+from convo.read.filters import (
+    ProjectResolveError,
+    like_literal,
+    parse_span,
+    resolve_project_path,
+    since_iso,
+    until_iso,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def test_parse_span_days() -> None:
@@ -142,6 +153,18 @@ def test_since_iso_includes_fractional_seconds_for_lex_compare() -> None:
     )
 
 
+def test_until_iso_is_now_plus_skew_and_bounds_future_rows() -> None:
+    fixed_now = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
+    with patch.object(_filters_mod, "datetime", autospec=True) as mock_dt:
+        mock_dt.now.return_value = fixed_now
+        upper = until_iso()
+
+    assert upper == "2024-01-01T12:05:00.000000Z"
+    assert upper >= "2024-01-01T12:04:59.999Z"
+    assert upper < "2024-01-04T12:00:00.000Z"
+    assert upper < "9999-12-31T23:59:59.999Z"
+
+
 def _make_projects_db(tmp_path) -> sqlite3.Connection:
     """Create a test DB with sample sessions."""
     db = tmp_path / "projects.db"
@@ -251,3 +274,39 @@ def test_resolve_no_match_raises(tmp_path) -> None:
     conn = _make_projects_db(tmp_path)
     with pytest.raises(ProjectResolveError):
         resolve_project_path(conn, "nonexistent-project")
+
+
+def test_like_literal_escapes_wildcards_and_the_escape_character() -> None:
+    assert like_literal("a_b%c\\d") == "a\\_b\\%c\\\\d"
+    assert like_literal("plain-name") == "plain-name"
+
+
+@pytest.fixture
+def wildcard_projects(tmp_path) -> Iterator[sqlite3.Connection]:
+    """Project paths holding `_` and `%`, beside the usual sample projects."""
+    conn = _make_projects_db(tmp_path)
+    conn.executemany(
+        "INSERT INTO sessions VALUES (?, ?)",
+        [("s5", "/x/a_pp"), ("s6", "/x/my-service"), ("s7", "/x/100%-done")],
+    )
+    conn.commit()
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("_", "/x/a_pp"), ("a_p", "/x/a_pp"), ("%-d", "/x/100%-done"), ("0%", "/x/100%-done")],
+)
+def test_resolve_substring_takes_wildcard_characters_literally(
+    wildcard_projects: sqlite3.Connection, value: str, expected: str
+) -> None:
+    assert resolve_project_path(wildcard_projects, value) == expected
+
+
+@pytest.mark.parametrize("value", ["my_serv", "x%serv", "a%p", "%%", "\\"])
+def test_resolve_substring_wildcards_match_nothing_else(
+    wildcard_projects: sqlite3.Connection, value: str
+) -> None:
+    with pytest.raises(ProjectResolveError, match="matched no known project"):
+        resolve_project_path(wildcard_projects, value)

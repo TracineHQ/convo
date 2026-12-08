@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from convo.intake.subagents import SUBAGENT_SESSION_LIKE
 from convo.read._db_access import open_ro
-from convo.read.filters import has_entrypoint
+from convo.read.filters import has_entrypoint, until_iso
 from convo.read.prose import TimelineEvent
 
 if TYPE_CHECKING:
@@ -26,6 +26,8 @@ _MORE_MARKER = "... (and more)"
 
 _RESOLVE_LIMIT: int = 5
 _DEFAULT_MESSAGE_CAP: int = 50
+# Stay under SQLite's bound-parameter limit (999 on older builds).
+_TOOL_CALL_ID_CHUNK: int = 500
 
 # Base SQL fragments — kept as plain string constants so S608 does not fire on
 # the dynamic callers that append a LIMIT clause or IN-list placeholders.
@@ -117,27 +119,37 @@ def message_window(
 def resolve_session_id(db: Database, prefix: str) -> str:
     """Resolve `prefix` to an exact session id.
 
-    - Exact match wins immediately.
-    - Otherwise treat `prefix` as a starts-with prefix.
+    - Exact match as typed wins immediately.
+    - Then a whole id that differs only in ASCII case, if exactly one does.
+    - Otherwise treat `prefix` as a starts-with prefix, ignoring ASCII case.
     - Zero matches → `RuntimeError("no session matches <prefix>")`.
     - One match → that id.
     - More than one → `RuntimeError("...ambiguous...candidates: a, b, c")`.
     """
-    # Session ids are stored lowercase; normalize so GLOB (case-sensitive) matches.
+    # Session ids keep the case of the transcript's file name. Claude Code's
+    # are lowercase UUIDs, but `search --session` matches any case, so inspect
+    # must open the same sessions.
     needle = prefix.lower()
     ro = open_ro(db.path)
     try:
         # Exact match short-circuit.
-        row = ro.execute("SELECT id FROM sessions WHERE id = ?", (needle,)).fetchone()
+        row = ro.execute("SELECT id FROM sessions WHERE id = ?", (prefix,)).fetchone()
         if row is not None:
             return str(row[0])
 
-        # GLOB avoids LIKE's `_`/`%` wildcard meaning; only `*` and `?` are special,
-        # neither of which can appear in a hex UUID prefix.
+        # SQLite's lower() folds ASCII letters only, which covers session ids
+        # in practice. Two ids that differ only in case are both candidates.
         rows = ro.execute(
-            "SELECT id FROM sessions WHERE id GLOB ? || '*' LIMIT ?",
+            "SELECT id FROM sessions WHERE lower(id) = ? LIMIT ?",
             (needle, _RESOLVE_LIMIT + 1),
         ).fetchall()
+        if not rows:
+            # GLOB avoids LIKE's `_`/`%` wildcard meaning; only `*` and `?` are
+            # special, neither of which can appear in a hex UUID prefix.
+            rows = ro.execute(
+                "SELECT id FROM sessions WHERE lower(id) GLOB ? || '*' LIMIT ?",
+                (needle, _RESOLVE_LIMIT + 1),
+            ).fetchall()
     finally:
         ro.close()
 
@@ -154,20 +166,25 @@ def resolve_session_id(db: Database, prefix: str) -> str:
 
 
 def resolve_latest_session(db: Database) -> str:
-    """Return the most recent session id by `started_at DESC`, NULLs last.
+    """Return the most recent session id by `started_at DESC`.
 
-    Subagent sessions are skipped: the latest session is the one a person
-    started, not one of its helpers. Raises ``RuntimeError("no sessions in DB")``
-    when the table has no other session.
+    Sessions dated in the future (past `until_iso`, written while a clock ran
+    fast) and sessions with no start time come after every other session, so
+    a bad date cannot stay "latest" forever. Subagent sessions are skipped:
+    the latest session is the one a person started, not one of its helpers.
+    Raises ``RuntimeError("no sessions in DB")`` when the table has no other
+    session.
     """
     ro = open_ro(db.path)
     try:
-        # NULLs LAST: ORDER BY started_at IS NULL puts non-NULLs first, then
-        # ORDER BY started_at DESC picks the newest among the timestamped rows.
+        # The first ORDER BY term is 0 for a start time up to until_iso() (now
+        # plus five minutes) and 1 for a later or NULL one. started_at DESC
+        # then picks the newest in the
+        # group, and sorts NULLs after the future-dated rows.
         row = ro.execute(
             "SELECT id FROM sessions WHERE id NOT LIKE ? "
-            "ORDER BY (started_at IS NULL), started_at DESC LIMIT 1",
-            (SUBAGENT_SESSION_LIKE,),
+            "ORDER BY (started_at IS NULL OR started_at > ?), started_at DESC LIMIT 1",
+            (SUBAGENT_SESSION_LIKE, until_iso()),
         ).fetchone()
     finally:
         ro.close()
@@ -274,9 +291,12 @@ def _fetch_messages(
 
     # Only fetch tool_calls for the messages we actually loaded.
     loaded_ids = [str(m["id"]) for m in msg_rows]
-    _ph = ",".join("?" * len(loaded_ids))
-    _tc_q = _TC_SELECT_BASE + _ph + ") ORDER BY message_id, seq"
-    tc_rows = conn.execute(_tc_q, loaded_ids).fetchall()
+    tc_rows: list[sqlite3.Row] = []
+    for start in range(0, len(loaded_ids), _TOOL_CALL_ID_CHUNK):
+        chunk = loaded_ids[start : start + _TOOL_CALL_ID_CHUNK]
+        _ph = ",".join("?" * len(chunk))
+        _tc_q = _TC_SELECT_BASE + _ph + ") ORDER BY message_id, seq"
+        tc_rows.extend(conn.execute(_tc_q, chunk).fetchall())
 
     by_message: dict[str, list[ToolCallView]] = {}
     for tc in tc_rows:

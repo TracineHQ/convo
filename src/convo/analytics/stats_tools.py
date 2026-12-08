@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions, since_iso
+from convo.read.filters import interactive_sessions, since_iso, until_iso
 
 if TYPE_CHECKING:
     import sqlite3
@@ -98,8 +98,8 @@ def _where_and_params(
     where: list[str] = []
     params: list[object] = []
     if cutoff is not None:
-        where.append("tc.started_at IS NOT NULL AND tc.started_at >= ?")
-        params.append(cutoff)
+        where.append("tc.started_at IS NOT NULL AND tc.started_at >= ? AND tc.started_at <= ?")
+        params.extend((cutoff, until_iso()))
     if project is not None:
         where.append("s.project_path = ?")
         params.append(project)

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions, since_iso, top_level_sessions
+from convo.read.filters import interactive_sessions, since_iso, top_level_sessions, until_iso
 
 if TYPE_CHECKING:
     from datetime import timedelta
@@ -52,8 +52,8 @@ def stats_model(
         if not include_subagents:
             where.append(top_level_sessions())
         if cutoff is not None:
-            where.append("started_at IS NOT NULL AND started_at >= ?")
-            params.append(cutoff)
+            where.append("started_at IS NOT NULL AND started_at >= ? AND started_at <= ?")
+            params.extend((cutoff, until_iso()))
         if project is not None:
             where.append("project_path = ?")
             params.append(project)

@@ -17,6 +17,7 @@ from convo.read.search import (
     extract_indices_and_clean,
     search,
 )
+from tests._seed import seed_message, seed_session, seed_source_file, seed_tool_call
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -484,3 +485,26 @@ def test_search_default_excerpt_is_snippet_maximum(db: Database) -> None:
     _seed_long_message(db, content)
     (hit,) = search(db, "zebracorn")
     assert 62 <= len(_plain(hit.excerpt)) <= 66
+
+
+def _seed_wildcard_corpus(db: Database) -> None:
+    """Session ids and tool names whose `_` would be a LIKE wildcard."""
+    sfid = seed_source_file(db, path="/data/wild.jsonl")
+    for sid, tool in (("s_1", "mcp__db__query"), ("sx1", "mcpXXdbXXquery")):
+        seed_session(db, sfid, sid=sid, project_path="/work/wild")
+        mid = seed_message(db, sid, mid=f"m-{sid}", content="kafka lag")
+        seed_tool_call(db, mid, sid, tcid=f"tc-{sid}", name=tool, input_json='{"q": "kafka"}')
+
+
+def test_session_filter_takes_underscore_literally(db: Database) -> None:
+    _seed_wildcard_corpus(db)
+    assert {h.session_id for h in search(db, "kafka", session="s_")} == {"s_1"}
+    assert list(search(db, "kafka", session="_")) == []
+    assert list(search(db, "kafka", session="%")) == []
+
+
+def test_tool_prefix_takes_underscore_literally(db: Database) -> None:
+    _seed_wildcard_corpus(db)
+    hits = list(search(db, "kafka", tool="mcp__db"))
+    assert hits
+    assert {h.session_id for h in hits} == {"s_1"}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from convo.analytics.stats_hooks import stats_hooks
@@ -42,11 +42,12 @@ def test_stats_hooks_counts_by_hook_and_decision(db: Database) -> None:
 def test_stats_hooks_since_filter(db: Database) -> None:
     sfid = seed_source_file(db, path="/data/g.jsonl")
     seed_guard_decision(db, sfid, line_no=1, timestamp="2020-01-01T00:00:00Z")
-    seed_guard_decision(db, sfid, line_no=2, timestamp="2099-01-01T00:00:00Z")
+    recent = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    seed_guard_decision(db, sfid, line_no=2, timestamp=recent)
 
     report = stats_hooks(db, since=timedelta(days=1))
 
-    # Only the future-dated row falls inside the trailing-1d window.
+    # Only the recent row falls inside the trailing-1d window.
     assert report.total == 1
 
 

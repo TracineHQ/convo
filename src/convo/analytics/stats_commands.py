@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from convo.analytics._constants import FIRST_USER_SEQ
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions, since_iso, top_level_sessions
+from convo.read.filters import interactive_sessions, since_iso, top_level_sessions, until_iso
 
 if TYPE_CHECKING:
     import sqlite3
@@ -95,8 +95,8 @@ def _first_messages(
     if not include_subagents:
         where.append(top_level_sessions("s.id"))
     if cutoff is not None:
-        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ?")
-        params.append(cutoff)
+        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ? AND m.timestamp <= ?")
+        params.extend((cutoff, until_iso()))
     if project is not None:
         where.append("s.project_path = ?")
         params.append(project)

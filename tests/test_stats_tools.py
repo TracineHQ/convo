@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from convo.analytics import stats_tools
@@ -10,6 +10,11 @@ from tests._seed import seed_message, seed_source_file
 
 if TYPE_CHECKING:
     from convo.db import Database
+
+
+# Within any trailing --since window, and not in the future.
+_HOUR_AGO = datetime.now(UTC) - timedelta(hours=1)
+_RECENT = _HOUR_AGO.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _seed_calls(db: Database) -> None:
@@ -25,12 +30,12 @@ def _seed_calls(db: Database) -> None:
     # session s2 on project A — recent
     db.conn.execute(
         "INSERT INTO sessions(id, source_file_id, project_path, started_at) VALUES (?, ?, ?, ?)",
-        ("s2", sfid_a, "/proj/A", "2999-01-01T00:00:00Z"),
+        ("s2", sfid_a, "/proj/A", _RECENT),
     )
     # session s3 on project B — recent
     db.conn.execute(
         "INSERT INTO sessions(id, source_file_id, project_path, started_at) VALUES (?, ?, ?, ?)",
-        ("s3", sfid_b, "/proj/B", "2999-01-01T00:00:00Z"),
+        ("s3", sfid_b, "/proj/B", _RECENT),
     )
     db.conn.commit()
     seed_message(db, "s1", mid="m1")
@@ -40,8 +45,8 @@ def _seed_calls(db: Database) -> None:
     # 6 Bash on s1 (old), 3 Read on s2 (recent project A), 2 Edit on s3 (recent project B)
     rows: list[tuple[str, str, str, int, str, str | None, int | None]] = [
         *[(f"tc_b_{i}", "m1", "s1", i, "Bash", "2020-01-01T00:00:00Z", 100) for i in range(6)],
-        *[(f"tc_r_{i}", "m2", "s2", i, "Read", "2999-01-01T00:00:00Z", 50) for i in range(3)],
-        *[(f"tc_e_{i}", "m3", "s3", i, "Edit", "2999-01-01T00:00:00Z", None) for i in range(2)],
+        *[(f"tc_r_{i}", "m2", "s2", i, "Read", _RECENT, 50) for i in range(3)],
+        *[(f"tc_e_{i}", "m3", "s3", i, "Edit", _RECENT, None) for i in range(2)],
     ]
     for tcid, mid, sid, seq, name, ts, dur in rows:
         db.conn.execute(

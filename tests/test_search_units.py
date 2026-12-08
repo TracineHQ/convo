@@ -76,6 +76,9 @@ class TestBuildFtsQuery:
 # --------------------------------------------------------------------------- helpers
 
 
+_UNTIL = "2024-01-02T00:05:00.000000Z"
+
+
 def _make_filters(
     *,
     fts_match: str = '"foo"',
@@ -89,6 +92,7 @@ def _make_filters(
     return _Filters(
         fts_match=fts_match,
         since_iso=since_iso,
+        until_iso=_UNTIL,
         project=project,
         tool=tool,
         session=session,
@@ -116,7 +120,7 @@ class TestBranchBuilders:
         )
         assert "m.timestamp IS NOT NULL AND m.timestamp >= ?" in sql
         assert "s.project_path = ?" in sql
-        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", "/proj/x"]
+        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", _UNTIL, "/proj/x"]
 
     def test_tool_call_branch_minimal(self) -> None:
         sql, params = _tool_call_branch(_make_filters())
@@ -138,7 +142,7 @@ class TestBranchBuilders:
         assert "tc.started_at IS NOT NULL AND tc.started_at >= ?" in sql
         assert "s.project_path = ?" in sql
         assert "tc.name LIKE ?" in sql
-        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", "/proj/x", "Bash%"]
+        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", _UNTIL, "/proj/x", "Bash%"]
 
     def test_tool_call_branch_tool_exact(self) -> None:
         sql, params = _tool_call_branch(_make_filters(tool="Bash", tool_exact=True))
@@ -167,7 +171,7 @@ class TestBranchBuilders:
         assert "m.timestamp IS NOT NULL AND m.timestamp >= ?" in sql
         assert "s.project_path = ?" in sql
         assert "tc.name LIKE ?" in sql
-        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", "/proj/x", "Bash%"]
+        assert params == ['"foo"', "2024-01-01T00:00:00.000Z", _UNTIL, "/proj/x", "Bash%"]
 
     def test_tool_result_branch_tool_exact(self) -> None:
         sql, params = _tool_result_branch(_make_filters(tool="Bash", tool_exact=True))
@@ -239,6 +243,7 @@ class TestRunSearchComposition:
         # Two timestamp filters bind to messages and tool_results' message join,
         # plus tool_calls' started_at filter — three since binds total.
         assert params.count("2024-01-01T00:00:00.000Z") == 3
+        assert params.count(_UNTIL) == 3
         assert sql.count("m.timestamp IS NOT NULL AND m.timestamp >= ?") == 2
         assert sql.count("tc.started_at IS NOT NULL AND tc.started_at >= ?") == 1
         assert params[-1] == 10

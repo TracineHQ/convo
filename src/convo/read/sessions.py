@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from convo.read._db_access import open_ro
-from convo.read.filters import has_entrypoint, interactive_sessions, top_level_sessions
+from convo.read.filters import (
+    has_entrypoint,
+    interactive_sessions,
+    top_level_sessions,
+    until_iso,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +48,14 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
         conditions.append("s.project_path = ?")
         params.append(project)
 
+    until = until_iso()
     if since_iso is not None:
-        conditions.append("s.started_at >= ?")
-        params.append(since_iso)
+        conditions.append("s.started_at >= ? AND s.started_at <= ?")
+        params.extend((since_iso, until))
 
-    params.append(limit)
+    # Sessions dated more than five minutes ahead (written while a clock ran
+    # fast) list after the rest, the same order `inspect --latest` picks from.
+    params.extend((until, limit))
 
     ro = open_ro(db_path)
     try:
@@ -62,7 +70,7 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
             f"       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS msg_count "
             f"FROM sessions s "
             f"{where} "
-            f"ORDER BY s.started_at DESC LIMIT ?",
+            f"ORDER BY (s.started_at IS NULL OR s.started_at > ?), s.started_at DESC LIMIT ?",
             params,
         ).fetchall()
     finally:

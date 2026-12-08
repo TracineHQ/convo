@@ -141,6 +141,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A usage error (an unknown flag, a missing argument, or a bad value such as
+  `--since 7x` or `--limit 0`) under `--json` or `--format json`, or an
+  abbreviation of them such as `--js`, returns the error envelope with exit 1
+  on every command, as JSON-ENVELOPE.md promises.
+  Before, it printed nothing on stdout. Without those flags it is argparse's
+  text on stderr with exit 2, as before. A bad `--since` now names the valid
+  forms instead of `invalid parse_span value`. `convo index-guard --path` with
+  a missing file returns the error envelope instead of an undocumented
+  `no_log` guard body with exit 1, and `convo search --project ''` resolves
+  the project like the other commands instead of matching nothing.
 - The GitHub release job no longer runs when the prerelease check fails.
   Before, it could create a release marked stable with nothing uploaded to
   PyPI behind it.
@@ -230,6 +240,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
   message. Before, `--limit -1` listed every session, `--limit 0` listed none,
   and a bad `--since` exited 1.
+- A read command or `convo backup` that starts at the same moment as
+  `convo index` on a DB that doesn't exist yet no longer races it to create
+  the schema. Before, either could fail with errors such as "table
+  source_files already exists" or "database is locked", and the index run then
+  recorded nothing. Creating and initializing a DB now takes a short lock,
+  `<db>.init.lock`, held for milliseconds. If that lock can't be taken, a DB
+  that already has its schema still opens, but a new one is refused with an
+  error that names the lock file.
+- `convo backup` (and every command that takes a snapshot) removes the hidden
+  `.convo-backup-*` directories that killed backups left beside their
+  destination, each holding a full or partial copy of the DB. Before, nothing
+  removed them. It removes only real directories with exactly that name
+  pattern, owned by you (on macOS and Linux), whose backup is no longer
+  running, and never follows a symlink. A running backup holds a lock on
+  `owner.lock` in its directory. On a filesystem that refuses that lock, the
+  backup still runs and leaves other backups' directories alone.
+- When the DB can't be opened because another process holds it locked, or
+  because SQLite can't write to it or its directory, the error says so. Before,
+  both said the DB "is not a usable SQLite file", though the file was fine.
+- `convo index` stops at the first storage error (a full disk, a file-size
+  limit) and exits 1 with a message that names the likely cause and says how
+  far it got (transcript N of M). Before, it tried every remaining file,
+  reported a bare "disk I/O error" for each, and exited 0 if any file got in.
+  Files indexed before the error stay indexed.
+- The plugin hooks run when `~/.claude` is missing, creating it for their
+  error log, and when `HOME` is unset, dropping their error output. Before,
+  the shell could not open the error log there, so it skipped `convo` and
+  nothing was indexed or logged.
+- Prose output no longer fails partway with "codec can't encode characters"
+  under a locale whose encoding lacks some transcript text (Latin-1 or
+  Shift JIS) on Python before 3.15. Such characters print as backslash
+  escapes, such as `\xe9` or `\U0001f680`. JSON output was not affected.
+- Each new snapshot is named after the newest one in the folder, so
+  `convo restore --latest` picks the one written last even after the clock
+  ran fast. Before, a snapshot named while the clock ran fast stayed first,
+  and `convo snapshots` showed it as `0s ago`. Snapshots that earlier versions
+  named while the clock ran fast still sort first; `convo snapshots` shows
+  them as `in the future` and `restore --latest` warns when it picks one.
+- Session durations in `stats sessions`, `summary` and `diff` are never
+  negative. A clock stepped back mid-session left the last record earlier
+  than the first; that session now counts as 0 seconds, as `inspect` shows it.
+- Messages whose `uuid` is null each get their own id. All of them used to
+  become `None`, so only the first was stored. `index` `rows_inserted` and
+  `stats files` message counts now count the rows actually written.
+- `convo inspect` opens a session whose id has uppercase letters, as
+  `search --session` does. It lowercased what you typed, so even the exact id
+  missed; now an exact id matches as typed, then a whole id in another case,
+  then a prefix ignoring case. Ids that differ only in case are reported as
+  ambiguous unless you type one exactly.
+- `--since` windows, `diff`'s current window among them, end five minutes
+  past now to allow for clock skew, so a session dated further ahead no longer
+  falls inside every window. `inspect --latest` passes over sessions dated
+  more than five minutes ahead, and `convo sessions` lists them after current
+  ones.
+- `--project`, and `search --session` and `--tool`, take `%` and `_` as plain
+  characters. They were SQL wildcards, so `--project _` matched every project
+  and `--project my_serv` picked `/x/my-service`.
+- `convo inspect --full` works on a session with more messages than SQLite
+  binds in one statement (32,766 by default). It failed with "too many
+  SQL variables"; tool calls are now fetched in chunks of 500 messages.
 
 ### Removed
 

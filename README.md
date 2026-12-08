@@ -73,10 +73,11 @@ If another convo writer is already running, one background run waits for it
 (up to an hour) and then indexes every transcript, so sessions that end in
 the meantime still get indexed; their own runs see it waiting and exit.
 After an upgrade that adds a migration, the next background run applies it
-before indexing; read commands never migrate, and on a DB too old to read
-they ask you to run `convo migrate`. Upgrade the CLI along with the plugin:
-with an older CLI the `SessionEnd` hook falls back to an in-hook
-`convo index`. No-ops gracefully if `convo` isn't on `PATH`.
+before indexing; read commands never migrate (on a brand-new DB they create
+its schema), and on a DB too old to read they ask you to run `convo migrate`.
+Upgrade the CLI along with the plugin: with an older CLI the `SessionEnd` hook
+falls back to an in-hook `convo index`. No-ops gracefully if `convo` isn't on
+`PATH`.
 
 A session that runs for days never reaches `SessionEnd`, so a `PreCompact`
 hook runs `convo hook pre-compact` as well. Just before Claude Code compacts
@@ -222,7 +223,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
 - `convo inspect <session-id> | --latest [--json] [--full] [--timeline]
   [--from-message N] [--to-message M] [--max-chars N]` -- session timeline
   with inline tool calls. Accepts a UUID prefix; ambiguous prefixes list
-  candidates. `--latest` resolves the most recently started session. `--full`
+  candidates. `--latest` resolves the most recently started session, passing
+  over any dated more than five minutes ahead. `--full`
   lifts the 50-message cap. `--from-message`/`--to-message` select a 1-indexed
   inclusive range. `--max-chars` sets the per-message content and tool-call
   input limit (defaults 200 and 80, or 80 with `--timeline`); `--max-chars 0`
@@ -250,7 +252,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   counts and last-seen timestamps.
 - `convo sessions [--since SPAN] [--project P] [--limit N] [--include-sdk]
   [--include-subagents] [--format prose|json]` -- list recent sessions with
-  project, message count, entrypoint, and timestamps.
+  project, message count, entrypoint, and timestamps, newest first and any
+  dated more than five minutes ahead last.
 - `convo tag-sdk [--project P] [--max-messages N] [--min-shared N]
   [--prefix-chars N] [--dry-run] [--json]` -- fill in entrypoints the index
   could not record. First, a session with no entrypoint whose transcript is

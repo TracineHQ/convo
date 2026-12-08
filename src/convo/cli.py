@@ -21,7 +21,6 @@ from convo import __version__ as convo_version
 from convo.analytics import (
     CommandsReport,
     Delta,
-    DeltaReport,
     DiffReport,
     FilesReport,
     HooksReport,
@@ -31,7 +30,6 @@ from convo.analytics import (
     ToolErrorRate,
     ToolFreq,
     ToolsReport,
-    WindowSnapshot,
     compute_diff,
     gather_summary,
     stats_commands,
@@ -64,7 +62,6 @@ from convo.intake.orchestrator import (
 from convo.lock import WaiterLock, WriterLock
 from convo.read._db_access import open_ro as _open_ro
 from convo.read.filters import (
-    ProjectResolveError,
     parse_span,
     resolve_project_path,
     since_iso,
@@ -82,15 +79,12 @@ from convo.read.inspect import (
 from convo.read.projects import ProjectRow, list_projects
 from convo.read.prose import (
     PROJECTION_FIELDS,
-    SearchRenderConfig,
     TimelineEvent,
     render_search_hits,
     render_timeline,
 )
 from convo.read.search import (
     SNIPPET_MAX_TOKENS,
-    SNIPPET_POST,
-    SNIPPET_PRE,
     SearchHit,
     count_matches,
     extract_indices_and_clean,
@@ -103,9 +97,6 @@ from convo.read.tools import ToolRow, list_tools
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-# referenced below in _projects_command, _tools_command, _sessions_command
-_DISCOVERY_REFS = (ProjectRow, list_projects, SessionRow, list_sessions, ToolRow, list_tools)
 
 DEFAULT_PROJECTS_DIR: Path = Path.home() / ".claude" / "projects"
 
@@ -129,8 +120,6 @@ _INSPECT_TOOL_INPUT_PREVIEW: int = 80
 _UNKNOWN_PROJECT_LABEL: str = "(unknown)"
 _BYTES_PER_KIB: int = 1024
 _SEARCH_DEFAULT_LIMIT: int = 10
-_ANSI_BOLD_ON: str = "\x1b[1m"
-_ANSI_BOLD_OFF: str = "\x1b[0m"
 
 
 def _resolve_projects_dir(explicit: Path | str | None = None) -> Path:
@@ -953,11 +942,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         "sessions": _sessions_command,
         "tag-sdk": _tag_sdk_command,
     }
-    handler = handlers.get(args.cmd)
-    if handler is None:
-        return 2
-    rc: int = handler(args, db_path)
-    return rc
+    return handlers[args.cmd](args, db_path)
 
 
 def _announce_snapshot() -> None:
@@ -1503,6 +1488,16 @@ def _print_info(report: InfoReport) -> None:
     print(f"  total_bytes  {_format_bytes(report.snapshot_total_bytes)}")
 
 
+def _resolve_project_arg(db_path: Path, args: argparse.Namespace) -> str | None:
+    if args.project is None:
+        return None
+    ro = _open_ro(str(db_path))
+    try:
+        return resolve_project_path(ro, args.project, include_subagents=args.include_subagents)
+    finally:
+        ro.close()
+
+
 def _search_command(args: argparse.Namespace, db_path: Path) -> int:
     fmt = "json" if args.as_json else args.format
     project_resolved: str | None = args.project
@@ -1510,21 +1505,7 @@ def _search_command(args: argparse.Namespace, db_path: Path) -> int:
     if args.project:
         with _read_db(db_path) as _db_proj:
             assert _db_proj.conn is not None
-            try:
-                project_resolved = resolve_project_path(_db_proj.conn, args.project)
-            except ProjectResolveError as exc:
-                if fmt == "json":
-                    print(
-                        json.dumps(
-                            {
-                                "schema_version": ERROR_ENVELOPE_VERSION,
-                                "error": {"message": str(exc)},
-                            }
-                        )
-                    )
-                else:
-                    print(f"convo: {exc}", file=sys.stderr)
-                return 1
+            project_resolved = resolve_project_path(_db_proj.conn, args.project)
 
     with _read_db(db_path) as db:
         if args.session is None:
@@ -1589,12 +1570,11 @@ def _search_command(args: argparse.Namespace, db_path: Path) -> int:
             dataclasses.replace(h, excerpt=clean)
             for h, (clean, _) in zip(hits, cleaned, strict=True)
         ]
-        config = SearchRenderConfig(fields=args.fields or [])
         prose = render_search_hits(
             query=args.query,
             hits=cleaned_hits,
             total=total,
-            config=config,
+            fields=args.fields or [],
             suggestions=[(s.kind, s.description) for s in suggestions],
         )
         print(prose)
@@ -1630,7 +1610,6 @@ def _suggestions_for(args: argparse.Namespace, hits: list[SearchHit]) -> list[Su
         project=args.project,
         tool=args.tool,
         session=args.session,
-        total_doc_freq={},
     )
 
 
@@ -1660,16 +1639,6 @@ def _span_to_str(span: timedelta | None) -> str | None:
         if n > 0 and rem == 0:
             return f"{n}{suffix}"
     return f"{total_s}s"
-
-
-def _strip_snippet_markers(excerpt: str) -> str:
-    return excerpt.replace(SNIPPET_PRE, "").replace(SNIPPET_POST, "")
-
-
-def _render_excerpt_for_tty(excerpt: str) -> str:
-    if sys.stdout.isatty():
-        return excerpt.replace(SNIPPET_PRE, _ANSI_BOLD_ON).replace(SNIPPET_POST, _ANSI_BOLD_OFF)
-    return _strip_snippet_markers(excerpt)
 
 
 def _inspect_command(args: argparse.Namespace, db_path: Path) -> int:
@@ -1919,29 +1888,7 @@ _SESSION_COUNT_FAMILIES = frozenset({"commands", "sessions", "model", "files"})
 def _stats_command(args: argparse.Namespace, db_path: Path) -> int:
     family: str = args.family
     func = _STATS_FAMILY_FUNCS[family]
-    project_resolved: str | None = None
-    if args.project is not None:
-        ro = _open_ro(str(db_path))
-        try:
-            try:
-                project_resolved = resolve_project_path(
-                    ro, args.project, include_subagents=args.include_subagents
-                )
-            except ProjectResolveError as exc:
-                if args.as_json:
-                    print(
-                        json.dumps(
-                            {
-                                "schema_version": ERROR_ENVELOPE_VERSION,
-                                "error": {"message": str(exc)},
-                            }
-                        )
-                    )
-                else:
-                    print(f"convo: {exc}", file=sys.stderr)
-                return 1
-        finally:
-            ro.close()
+    project_resolved = _resolve_project_arg(db_path, args)
     extra: dict[str, bool] = (
         {"include_subagents": args.include_subagents} if family in _SESSION_COUNT_FAMILIES else {}
     )
@@ -2189,29 +2136,7 @@ def _add_summary_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
 
 
 def _summary_command(args: argparse.Namespace, db_path: Path) -> int:
-    project_resolved: str | None = None
-    if args.project is not None:
-        ro = _open_ro(str(db_path))
-        try:
-            try:
-                project_resolved = resolve_project_path(
-                    ro, args.project, include_subagents=args.include_subagents
-                )
-            except ProjectResolveError as exc:
-                if args.as_json:
-                    print(
-                        json.dumps(
-                            {
-                                "schema_version": ERROR_ENVELOPE_VERSION,
-                                "error": {"message": str(exc)},
-                            }
-                        )
-                    )
-                else:
-                    print(f"convo: {exc}", file=sys.stderr)
-                return 1
-        finally:
-            ro.close()
+    project_resolved = _resolve_project_arg(db_path, args)
     with _read_db(db_path) as db:
         _note_unfiltered(db, include_sdk=args.include_sdk)
         report = gather_summary(
@@ -2385,29 +2310,7 @@ def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
 def _diff_command(args: argparse.Namespace, db_path: Path) -> int:
     span: timedelta = args.since if args.since is not None else _DIFF_DEFAULT_SPAN
-    project_resolved: str | None = None
-    if args.project is not None:
-        ro = _open_ro(str(db_path))
-        try:
-            try:
-                project_resolved = resolve_project_path(
-                    ro, args.project, include_subagents=args.include_subagents
-                )
-            except ProjectResolveError as exc:
-                if args.as_json:
-                    print(
-                        json.dumps(
-                            {
-                                "schema_version": ERROR_ENVELOPE_VERSION,
-                                "error": {"message": str(exc)},
-                            }
-                        )
-                    )
-                else:
-                    print(f"convo: {exc}", file=sys.stderr)
-                return 1
-        finally:
-            ro.close()
+    project_resolved = _resolve_project_arg(db_path, args)
     with _read_db(db_path) as db:
         _note_unfiltered(db, include_sdk=args.include_sdk)
         report = compute_diff(
@@ -2425,37 +2328,7 @@ def _diff_command(args: argparse.Namespace, db_path: Path) -> int:
 
 
 def _build_diff_envelope(report: DiffReport) -> dict[str, object]:
-    body: dict[str, object] = {
-        "span_seconds": report.span_seconds,
-        "project": report.project,
-        "current": _window_to_dict(report.current),
-        "previous": _window_to_dict(report.previous),
-        "deltas": _deltas_to_dict(report.deltas),
-        "include_sdk": report.include_sdk,
-    }
-    return {"schema_version": DIFF_ENVELOPE_VERSION, "diff": body}
-
-
-def _window_to_dict(window: WindowSnapshot) -> dict[str, object]:
-    return dataclasses.asdict(window)
-
-
-def _delta_to_dict(delta: Delta) -> dict[str, object]:
-    return {"absolute": delta.absolute, "pct": delta.pct}
-
-
-def _deltas_to_dict(deltas: DeltaReport) -> dict[str, object]:
-    return {
-        "tool_calls_total": _delta_to_dict(deltas.tool_calls_total),
-        "tool_calls_by_name": {k: _delta_to_dict(v) for k, v in deltas.tool_calls_by_name.items()},
-        "commands_total": _delta_to_dict(deltas.commands_total),
-        "commands_top": {k: _delta_to_dict(v) for k, v in deltas.commands_top.items()},
-        "sessions_count": _delta_to_dict(deltas.sessions_count),
-        "sessions_median_seconds": _delta_to_dict(deltas.sessions_median_seconds),
-        "sessions_p95_seconds": _delta_to_dict(deltas.sessions_p95_seconds),
-        "files_count": _delta_to_dict(deltas.files_count),
-        "model_histogram": {k: _delta_to_dict(v) for k, v in deltas.model_histogram.items()},
-    }
+    return {"schema_version": DIFF_ENVELOPE_VERSION, "diff": dataclasses.asdict(report)}
 
 
 def _diff_use_color() -> bool:
@@ -2583,21 +2456,18 @@ def _print_diff_scalars(report: DiffReport, *, color: bool) -> None:
 def _print_diff_mapping(
     title: str,
     *,
-    current: object,
-    previous: object,
-    deltas: object,
+    current: dict[str, int],
+    previous: dict[str, int],
+    deltas: dict[str, Delta],
     color: bool,
 ) -> None:
-    cur_map = cast("dict[str, int]", current)
-    prev_map = cast("dict[str, int]", previous)
-    delta_map = cast("dict[str, Delta]", deltas)
     print(f"{title}:")
-    if not delta_map:
+    if not deltas:
         print("  (no data)")
         return
-    items = list(delta_map.items())[:_DIFF_TOP_LIMIT]
+    items = list(deltas.items())[:_DIFF_TOP_LIMIT]
     rows = [
-        (k, str(cur_map.get(k, 0)), str(prev_map.get(k, 0)), _format_delta_int(d, color=color))
+        (k, str(current.get(k, 0)), str(previous.get(k, 0)), _format_delta_int(d, color=color))
         for k, d in items
     ]
     name_w = max(len("name"), *(len(r[0]) for r in rows))
@@ -2613,7 +2483,7 @@ def _print_diff_mapping(
     print(f"  {'-' * name_w}  {'-' * cur_w}  {'-' * prev_w}  {'-' * 7}")
     for name, cur, prev, delta in rows:
         print(f"  {name.ljust(name_w)}  {cur.rjust(cur_w)}  {prev.rjust(prev_w)}  {delta}")
-    extra = len(delta_map) - len(rows)
+    extra = len(deltas) - len(rows)
     if extra > 0:
         print(f"  --- {extra} more")
 
@@ -2761,15 +2631,7 @@ def _tools_command(args: argparse.Namespace, db_path: Path) -> int:
 
 
 def _sessions_command(args: argparse.Namespace, db_path: Path) -> int:
-    resolved_project: str | None = None
-    if args.project is not None:
-        ro = _open_ro(str(db_path))
-        try:
-            resolved_project = resolve_project_path(
-                ro, args.project, include_subagents=args.include_subagents
-            )
-        finally:
-            ro.close()
+    resolved_project = _resolve_project_arg(db_path, args)
 
     _since: str | None = None
     if args.since is not None:

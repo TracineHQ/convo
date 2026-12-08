@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -66,7 +67,7 @@ def stats_hooks(
     # WHERE clause is composed from a fixed allow-list of fragments
     # (`timestamp >= ?`, `cwd = ?`, the SDK filter); all user-supplied values
     # are bound via `?` placeholders. Same pattern used by other stats_*.py modules.
-    with open_ro(db_path) as conn:
+    with contextlib.closing(open_ro(db_path)) as conn:
         sdk = interactive_sessions(conn, "session_id", include_sdk=include_sdk)
         if sdk is not None:
             where_parts.append(sdk)

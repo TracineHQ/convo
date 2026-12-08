@@ -6,7 +6,7 @@ NOTE: these tests rely on SearchHit having ``role`` and ``tool_origin`` fields
 
 from __future__ import annotations
 
-from convo.read.prose import SearchRenderConfig, render_search_hits
+from convo.read.prose import render_search_hits
 from convo.read.search import SearchHit
 
 
@@ -31,7 +31,7 @@ def test_render_single_message_hit() -> None:
         query="kafka",
         hits=hits,
         total=1,
-        config=SearchRenderConfig(),
+        fields=[],
     )
     assert "--- hit 1 of 1 ---" in out
     assert "session: 7e0ac728" in out
@@ -53,7 +53,7 @@ def test_render_tool_call_uses_command_label() -> None:
         query="kafka",
         hits=hits,
         total=1,
-        config=SearchRenderConfig(),
+        fields=[],
     )
     assert "command:" in out
     assert "kind:    tool_call (Bash)" in out
@@ -72,7 +72,7 @@ def test_render_tool_result_uses_output_label() -> None:
         query="kafka",
         hits=hits,
         total=1,
-        config=SearchRenderConfig(),
+        fields=[],
     )
     assert "output:" in out
     assert "kind:    tool_result (from Read)" in out
@@ -83,7 +83,7 @@ def test_render_zero_hits_includes_suggestions() -> None:
         query="nonexistent",
         hits=[],
         total=0,
-        config=SearchRenderConfig(),
+        fields=[],
         suggestions=[("widen_since", "widen --since from 7d to 30d")],
     )
     assert "0 hits" in out
@@ -95,7 +95,7 @@ def test_render_footer_includes_next_step_template() -> None:
         query="kafka",
         hits=[_hit()],
         total=1,
-        config=SearchRenderConfig(),
+        fields=[],
     )
     assert "convo inspect <session>" in out
 
@@ -114,7 +114,7 @@ def test_render_fields_projection() -> None:
         query="kafka",
         hits=hits,
         total=2,
-        config=SearchRenderConfig(fields=["session", "kind"]),
+        fields=["session", "kind"],
     )
     lines = [ln for ln in out.splitlines() if ln.strip()]
     assert any("7e0ac728" in ln and "message" in ln for ln in lines)

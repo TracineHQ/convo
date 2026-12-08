@@ -8,7 +8,7 @@ user vocabulary.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -21,27 +21,12 @@ _SECONDS_PER_MINUTE = 60
 _SECONDS_PER_HOUR = 3600
 
 
-@dataclass(frozen=True, slots=True)
-class SearchRenderConfig:
-    """Knobs for prose rendering. All optional."""
-
-    fields: list[str] = field(default_factory=list)
-    """When set, render projection-mode: one TSV line per hit with these
-    fields, no record dividers. Empty list = full prose format."""
-
-    show_total: bool = True
-    """Append ``N hits across K sessions, J projects.`` footer line."""
-
-    next_step_hint: bool = True
-    """Append ``Inspect a session: convo inspect <session> --timeline`` footer."""
-
-
 def render_search_hits(
     *,
     query: str,
     hits: list[SearchHit],
     total: int,
-    config: SearchRenderConfig,
+    fields: list[str],
     suggestions: list[tuple[str, str]] | None = None,
 ) -> str:
     """Render a search result list as structured prose.
@@ -51,8 +36,8 @@ def render_search_hits(
     emitted on zero-hit results. Ignored when hits is non-empty. Returns the
     full rendered string (no trailing newline).
     """
-    if config.fields:
-        return _render_projection(hits, config.fields)
+    if fields:
+        return _render_projection(hits, fields)
 
     if not hits:
         return _render_zero(query, suggestions or [])
@@ -78,27 +63,21 @@ def render_search_hits(
         parts.append(f"{body_label}: {body}")
         parts.append("")
 
-    if config.show_total or config.next_step_hint:
-        if parts[-1] == "":
-            parts.pop()
-        parts.append("")
-        parts.append(_footer(hits, config))
+    parts.pop()
+    parts.append("")
+    parts.append(_footer(hits))
 
     return "\n".join(parts)
 
 
-def _footer(hits: list[SearchHit], config: SearchRenderConfig) -> str:
-    footer_bits: list[str] = []
-    if config.show_total:
-        unique_sessions = len({h.session_id for h in hits})
-        unique_projects = len({h.project for h in hits if h.project})
-        footer_bits.append(
-            f"{_count(len(hits), 'hit')} across {_count(unique_sessions, 'session')}, "
-            f"{_count(unique_projects, 'project')}."
-        )
-    if config.next_step_hint:
-        footer_bits.append("Inspect a session: convo inspect <session> --timeline")
-    return " ".join(footer_bits)
+def _footer(hits: list[SearchHit]) -> str:
+    unique_sessions = len({h.session_id for h in hits})
+    unique_projects = len({h.project for h in hits if h.project})
+    return (
+        f"{_count(len(hits), 'hit')} across {_count(unique_sessions, 'session')}, "
+        f"{_count(unique_projects, 'project')}. "
+        "Inspect a session: convo inspect <session> --timeline"
+    )
 
 
 def _count(n: int, noun: str) -> str:
@@ -124,10 +103,7 @@ def _render_projection(hits: list[SearchHit], fields: list[str]) -> str:
 
 
 def _project_field(hit: SearchHit, name: str) -> str:
-    fn = _PROJECTION_FIELD_FNS.get(name)
-    if fn is None:
-        return ""
-    return fn(hit)
+    return _PROJECTION_FIELD_FNS[name](hit)
 
 
 def _fmt_when(ts: str | None) -> str:

@@ -1,5 +1,7 @@
 [build-system]
-requires = ["hatchling"]
+# 1.26 is the first hatchling that reads license-files as a list. Release builds
+# pin exact versions with hashes in .github/build-constraints.txt.
+requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]

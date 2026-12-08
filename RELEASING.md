@@ -30,14 +30,25 @@ The manual checklist below is the operator-local fallback.
 - [ ] Version-consistency test passes:
       `uv run pytest tests/test_version_consistency.py`.
 - [ ] Full local check is clean: `just check` (ruff, mypy strict, format check, vulture, pytest with coverage).
-- [ ] Local wheel build reports the right CLI version:
+- [ ] Local wheel build reports the right CLI version. Build the way the
+      release does, with the pinned build backend:
 
       ```bash
-      uv build
+      uv build --build-constraint .github/build-constraints.txt --require-hashes
       uv tool install ./dist/tracine_convo-X.Y.Z-*.whl --reinstall
       convo --version    # expect: convo X.Y.Z
       uv tool uninstall convo
       ```
+
+      `.github/build-constraints.txt` pins hatchling and every package it
+      needs to exact versions and sha256 hashes, and `--require-hashes` fails
+      the build if a download does not match. Dependabot's `uv` entry scans
+      `.github/`, so it is expected to propose hatchling bumps from
+      `.github/build-constraints.in`; the other pins only move with a
+      hatchling bump or a security update. To update it by hand, change the
+      hatchling version in the `.in` file (pick a release at least 7 days old)
+      and rerun the command in the `.txt` file's header:
+      `uv pip compile --generate-hashes --universal --python-version 3.12 .github/build-constraints.in -o .github/build-constraints.txt`.
 
 ## 2. Tag and push
 
@@ -66,7 +77,8 @@ The manual checklist below is the operator-local fallback.
       ```
 
 - [ ] The release workflow (`.github/workflows/release.yml`) fires automatically
-      on tag push matching `v*`. It builds the sdist + wheel, runs Trusted
+      on tag push matching `v*`. It builds the sdist + wheel with the same
+      pinned build backend as the local build above, runs Trusted
       Publisher (OIDC) upload to PyPI, and drafts a GitHub Release with the
       artifacts attached and CHANGELOG notes for `X.Y.Z` populated as the body.
 

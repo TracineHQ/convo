@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from convo import lock as convo_lock
 from convo.db import Database, _link_unsupported
 from convo.lock import BACKUP_OWNER_LOCK_NAME, BackupOwnerLock
 from tests._seed import seed_source_file
@@ -572,3 +573,26 @@ def test_backup_keeps_temp_dirs_owned_by_another_user(
     monkeypatch.setattr(os, "getuid", lambda: someone_else)
     db.backup(tmp_path / "snap.db")
     assert _leftovers(tmp_path) == [theirs.name]
+
+
+def test_backup_runs_where_the_filesystem_refuses_flock(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Some NFS and FUSE mounts answer flock with ENOTSUP. The DB is already
+    # open, so every lock this backup tries is in the destination directory.
+    seed_source_file(db, path="/seed/a.jsonl")
+    dest_dir = tmp_path / "mount"
+    dest_dir.mkdir()
+    other = _make_leftover(dest_dir)
+
+    def refuse_flock(_fd: int) -> bool:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(convo_lock, "_try_lock", refuse_flock)
+    db.backup(dest_dir / "snap.db")
+
+    assert (dest_dir / "snap.db").exists()
+    # Its lock can't be tested there, so another backup's dir may be in use.
+    assert _leftovers(dest_dir) == [other.name]

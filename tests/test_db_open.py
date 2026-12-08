@@ -178,6 +178,63 @@ def test_a_reader_and_index_started_together_on_a_missing_db_both_succeed(
         assert json.loads(index_out)["index"]["files_indexed"] == len(session_ids)
 
 
+_POSIX_NOT_ROOT = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="POSIX file modes, which root ignores",
+)
+
+
+def _unopenable_init_lock(db_path: Path) -> Path:
+    """Leave a mode 000 `<db>.init.lock` beside `db_path`, as another user's would be."""
+    lock = db_path.with_name(db_path.name + ".init.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_bytes(b"")
+    lock.chmod(0)
+    return lock
+
+
+@_POSIX_NOT_ROOT
+def test_openers_refuse_a_new_db_whose_init_lock_cant_be_taken(tmp_path: Path) -> None:
+    # Two openers that both skipped the lock both built the schema, and the
+    # slower one failed with "table source_files already exists".
+    db_path = tmp_path / "db" / "convo.db"
+    lock = _unopenable_init_lock(db_path)
+    cmd = [sys.executable, "-m", "convo", "--db", str(db_path), "sessions"]
+    try:
+        procs = [
+            subprocess.Popen(  # noqa: S603 - sys.executable + literal args, no shell
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, "HOME": str(tmp_path)},
+            )
+            for _ in range(2)
+        ]
+        results = [p.communicate(timeout=120) for p in procs]
+    finally:
+        lock.chmod(0o600)
+    for proc, (out, err) in zip(procs, results, strict=True):
+        assert proc.returncode == 1, out + err
+        assert f"Can't take {lock} to create the schema of a new DB" in err
+        assert "already exists" not in err
+    with Database(db_path, migrate=False) as db:
+        assert db.schema_version() == SCHEMA_VERSION
+
+
+@_POSIX_NOT_ROOT
+def test_a_db_with_its_schema_opens_when_its_init_lock_cant_be_taken(db_path: Path) -> None:
+    Database(db_path).open().close()
+    lock = db_path.with_name(db_path.name + ".init.lock")
+    lock.unlink()
+    _unopenable_init_lock(db_path)
+    try:
+        with Database(db_path, migrate=False) as db:
+            assert db.schema_version() == SCHEMA_VERSION
+    finally:
+        lock.chmod(0o600)
+
+
 # --- open errors name the actual problem --------------------------------------
 
 

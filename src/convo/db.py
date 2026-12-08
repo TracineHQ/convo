@@ -62,6 +62,7 @@ _ERR_DB_NO_WRITE = (
 _ERR_DB_CANT_OPEN = (
     "Can't open the DB at {path}; check that its directory exists and is accessible: {reason}"
 )
+_ERR_INIT_LOCK = "Can't take {lock} to create the schema of a new DB at {path}: {reason}"
 # Open failures that say nothing about the file's contents, by SQLite's
 # primary result code. Anything else (such as NOTADB or CORRUPT) is reported
 # as an unusable file.
@@ -317,7 +318,8 @@ def _remove_stale_backup_dirs(parent: Path) -> None:
     """Remove the temp dirs that killed backups left in `parent`.
 
     Only a real directory (never a symlink) named like the ones `backup` makes
-    and owned by this user is removed, and only once no backup owns it.
+    and, on macOS and Linux, owned by this user is removed, and only once no
+    backup owns it. Windows has no `os.getuid`, so the owner isn't checked there.
     """
     getuid = getattr(os, "getuid", None)
     try:
@@ -367,11 +369,16 @@ class Database:
         # and initializing it is serialized across processes; the lock is held
         # for milliseconds, never across a later migration.
         init_lock = InitLock(self.path)
-        with contextlib.suppress(OSError):
-            # A directory that can't hold the lock file can't hold a new DB either.
-            init_lock.acquire(blocking=True)
+        lock_error: OSError | None = None
         try:
-            self._connect_and_init()
+            init_lock.acquire(blocking=True)
+        except OSError as exc:
+            # The lock file can't be opened (another user's file, mode 000) or
+            # the filesystem refuses flock. A DB that already has its schema
+            # still opens; `_connect_and_init` won't build a new one's.
+            lock_error = exc
+        try:
+            self._connect_and_init(init_lock.path, lock_error)
         finally:
             init_lock.release()
         if self._migrate_on_open:
@@ -380,8 +387,12 @@ class Database:
             self._refuse_future_version(self.schema_version())
         return self
 
-    def _connect_and_init(self) -> None:
-        """Connect, apply pragmas, and give a brand-new DB its schema."""
+    def _connect_and_init(self, lock_path: Path, lock_error: OSError | None) -> None:
+        """Connect, apply pragmas, and give a brand-new DB its schema.
+
+        `lock_error` is why the init lock at `lock_path` couldn't be taken, or
+        None if it is held. Without it a brand-new DB is refused, not built.
+        """
         if not self.path.exists():
             # Pre-create with 0o600 to avoid the TOCTOU window where sqlite
             # would otherwise create the file at the process umask (often 0o644)
@@ -408,6 +419,11 @@ class Database:
         _chmod_sidecars(self.path)
         self.conn.row_factory = _sql.Row
         if self.schema_version() == 0:
+            if lock_error is not None:
+                self.close()
+                raise RuntimeError(
+                    _ERR_INIT_LOCK.format(lock=lock_path, path=self.path, reason=lock_error),
+                )
             self.migrate()
 
     def close(self) -> None:
@@ -510,7 +526,11 @@ class Database:
         tmp_dir = Path(tempfile.mkdtemp(prefix=_BACKUP_TMP_PREFIX, dir=dest_path.parent))
         owner = BackupOwnerLock(tmp_dir)
         try:
-            owner.acquire(blocking=True)
+            # On a filesystem that refuses flock (some NFS and FUSE mounts) the
+            # backup runs unlocked. The sweep can't test the lock there either,
+            # so it never removes this dir while the backup runs.
+            with contextlib.suppress(OSError):
+                owner.acquire(blocking=True)
             tmp_file = tmp_dir / _BACKUP_TMP_FILE
             # Absolute, so the name is never read as a `file:` URI.
             self.conn.execute("VACUUM INTO ?", (str(tmp_file.absolute()),))

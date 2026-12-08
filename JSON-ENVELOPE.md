@@ -168,7 +168,7 @@ When `total=0` a `"suggestions"` key may appear:
     "filters": {...},
     "total": 0,
     "suggestions": [
-      {"kind": "hyphen_split", "description": "Try: kafka consumer lag"}
+      {"kind": "split_hyphens", "description": "hyphens are tokenized literally; try 'kafka consumer lag'"}
     ]
   }
 }

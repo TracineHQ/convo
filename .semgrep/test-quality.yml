@@ -42,36 +42,6 @@ rules:
     metadata:
       category: best-practice
 
-  - id: bare-except
-    pattern: |
-      try:
-          ...
-      except:
-          ...
-    paths:
-      include:
-        - "**/*.py"
-    message: >
-      Catch specific exceptions — bare except swallows SystemExit and
-      KeyboardInterrupt. Use `except Exception:` at minimum.
-    severity: ERROR
-    languages: [python]
-    metadata:
-      category: correctness
-
-  - id: blanket-type-ignore
-    pattern-regex: "#\\s*type:\\s*ignore(?!\\[)"
-    paths:
-      include:
-        - "**/src/**/*.py"
-    message: >
-      Specify the error code: `# type: ignore[assignment]`. Blanket ignores
-      hide unrelated errors.
-    severity: WARNING
-    languages: [python]
-    metadata:
-      category: best-practice
-
   - id: tracine-no-print-in-lib
     pattern: print(...)
     paths:

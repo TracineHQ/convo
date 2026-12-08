@@ -81,7 +81,7 @@ jobs:
           fi
           echo "Tag and pyproject.toml agree on version $tag"
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Build wheel and sdist
         run: uv build
       - name: List artifacts
@@ -89,8 +89,16 @@ jobs:
       - name: Verify migrations are bundled in the wheel
         run: |
           set -eu
-          unzip -l dist/*.whl | grep -F 'convo/migrations/0001_init.sql' \
-            || { echo "ERROR: 0001_init.sql missing from built wheel"; exit 1; }
+          listing=$(unzip -Z1 dist/*.whl)
+          missing=0
+          for sql in src/convo/migrations/*.sql; do
+            name=$(basename "$sql")
+            if ! grep -qxF "convo/migrations/$name" <<<"$listing"; then
+              echo "ERROR: $name missing from built wheel"
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Install built wheel as a tool
         run: |
           set -eu

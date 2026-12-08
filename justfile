@@ -4,8 +4,8 @@
 default:
     @just --list
 
-# Full pre-flight: lint, typecheck, format check, tests with coverage
-check: lint typecheck format-check test
+# Full pre-flight: lint, typecheck, format check, dead-code scan, tests with coverage
+check: lint typecheck format-check vulture test
 
 # Fast pre-flight: lint and tests only, skip slow checks
 check-fast: lint test-fast
@@ -29,6 +29,10 @@ format-check:
 # Apply formatting
 format:
     uv run ruff format .
+
+# Dead-code scan with vulture
+vulture:
+    uv run vulture
 
 # Run full test suite with coverage gating
 test:
@@ -57,9 +61,6 @@ hooks-install:
 # Run pre-commit hooks against the entire tree
 hooks-run:
     uv run pre-commit run --all-files
-
-# Mirror the CI matrix locally as closely as possible
-ci: lint typecheck format-check test
 
 # Run security scanners: bandit (static AST) + pip-audit (CVE check on deps)
 security:

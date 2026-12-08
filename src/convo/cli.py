@@ -2309,10 +2309,11 @@ _ANSI_RESET: str = "\x1b[0m"
 def _add_diff_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     diff_p = sub.add_parser(
         "diff",
-        help="Compare the current window against the previous window of the same length.",
+        help="Compare the current window against the previous window of the same span.",
         epilog=(
-            "Default span is 7d. The current window is [now-span, now); the "
-            "previous window is [now-2*span, now-span). Per-bucket deltas are "
+            "Default span is 7d. The current window is [now-span, now+5m), "
+            "five minutes past now for clock skew; the previous window is "
+            "[now-2*span, now-span). Per-bucket deltas are "
             "shown alongside both windows. ANSI colour on TTY: green for "
             "increases, red for decreases. Session and transcript file counts "
             "are top-level only; tool-call totals include subagent work."

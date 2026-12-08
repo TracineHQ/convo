@@ -1,5 +1,5 @@
 ---
-description: Compare the current activity window against the previous window of the same length.
+description: Compare the current activity window against the previous window of the same span.
 argument-hint: "[--since SPAN] [--include-sdk] [--include-subagents]"
 allowed-tools: "Bash(convo diff *)"
 disable-model-invocation: true

@@ -341,9 +341,10 @@ always includes subagent work. The envelope shape is the same either way.
 
 `current` and `previous` have identical shapes. `deltas` mirrors the same
 keys; each value is `{"absolute": <float>, "pct": <float|null>}`. `pct` is
-`null` when the previous-window value was 0. `span_seconds` is the window
-length in seconds. `current.upper` is five minutes past the time of the run,
-the clock skew every `--since` window allows; `previous.upper` is
+`null` when the previous-window value was 0. `span_seconds` is the `--since`
+span in seconds: `previous` covers exactly that span, and `current` covers it
+plus the five-minute clock skew every `--since` window allows. `current.upper`
+is five minutes past the time of the run; `previous.upper` is
 `current.lower`. `include_sdk` is `false` unless `--include-sdk` was
 passed: both windows then leave SDK sessions out of every metric.
 

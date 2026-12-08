@@ -65,9 +65,11 @@ def stats_sessions(
             where.append(sdk)
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
+        # MAX(0, ...) as `inspect` does: a clock stepped back mid-session can
+        # leave ended_at before started_at. NULL ended_at still gives NULL.
         base_select = (
             "SELECT started_at, "
-            "(julianday(ended_at) - julianday(started_at)) * ? AS duration_s "
+            "MAX(0, julianday(ended_at) - julianday(started_at)) * ? AS duration_s "
             "FROM sessions"
         )
         sql = base_select + where_sql

@@ -317,8 +317,9 @@ def _sessions_durations(
         params.append(project)
     _and_scope(where, scope)
     where_sql = " AND ".join(where)
+    # Never negative, as in `stats sessions` and `inspect`.
     base_sql = (
-        "SELECT (julianday(ended_at) - julianday(started_at)) * ? "
+        "SELECT MAX(0, julianday(ended_at) - julianday(started_at)) * ? "
         "AS duration_s FROM sessions WHERE "
     )
     sql = base_sql + where_sql  # WHERE built from fixed allow-list; binds parameterized.

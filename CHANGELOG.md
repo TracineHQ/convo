@@ -212,6 +212,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named while the clock ran fast used to stay first, and `convo snapshots`
   showed it as `0s ago`; now a later snapshot is named after it, the listing
   says `in the future`, and `restore --latest` warns when it picks one.
+- Session durations in `stats sessions`, `summary` and `diff` are never
+  negative. A clock stepped back mid-session left the last record earlier
+  than the first; that session now counts as 0 seconds, as `inspect` shows it.
 
 ### Removed
 

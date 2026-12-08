@@ -13,13 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 from convo.intake.records import (
     AssistantMessage,
-    Attachment,
-    FileHistorySnapshot,
     IntakeRecord,
-    LastPrompt,
     MessageBlock,
-    QueueOperation,
-    SystemRecord,
+    OtherRecord,
     TextBlock,
     ThinkingBlock,
     ToolResultBlock,
@@ -57,12 +53,7 @@ def _parse_block(block: dict[str, Any]) -> MessageBlock | None:
     if btype == "text":
         return TextBlock(text=str(block.get("text", "")), raw=block)
     if btype == "thinking":
-        sig = block.get("signature")
-        return ThinkingBlock(
-            thinking=str(block.get("thinking", "")),
-            signature=str(sig) if sig is not None else None,
-            raw=block,
-        )
+        return ThinkingBlock(thinking=str(block.get("thinking", "")), raw=block)
     if btype == "tool_use":
         raw_input = block.get("input")
         input_obj: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
@@ -129,8 +120,6 @@ def _parse_assistant(raw: dict[str, Any]) -> AssistantMessage:
     content: Any = message.get("content")
     blocks, _ = _parse_blocks(content)
     parent = raw.get("parentUuid")
-    request_id = raw.get("requestId")
-    msg_id = message.get("id")
     model = message.get("model")
     return AssistantMessage(
         uuid=str(raw.get("uuid", "")),
@@ -138,67 +127,7 @@ def _parse_assistant(raw: dict[str, Any]) -> AssistantMessage:
         session_id=str(raw.get("sessionId", "")),
         timestamp=str(raw.get("timestamp", "")),
         model=str(model) if model is not None else None,
-        request_id=str(request_id) if request_id is not None else None,
-        message_id=str(msg_id) if msg_id is not None else None,
         blocks=blocks,
-        raw=raw,
-    )
-
-
-def _parse_attachment(raw: dict[str, Any]) -> Attachment:
-    inner = raw.get("attachment")
-    payload: dict[str, Any] = inner if isinstance(inner, dict) else {}
-    parent = raw.get("parentUuid")
-    return Attachment(
-        uuid=str(raw.get("uuid", "")),
-        parent_uuid=str(parent) if parent is not None else None,
-        session_id=str(raw.get("sessionId", "")),
-        timestamp=str(raw.get("timestamp", "")),
-        subtype=str(payload.get("type", "")),
-        payload=payload,
-        raw=raw,
-    )
-
-
-def _parse_queue_operation(raw: dict[str, Any]) -> QueueOperation:
-    content = raw.get("content")
-    return QueueOperation(
-        session_id=str(raw.get("sessionId", "")),
-        timestamp=str(raw.get("timestamp", "")),
-        operation=str(raw.get("operation", "")),
-        content=str(content) if content is not None else None,
-        raw=raw,
-    )
-
-
-def _parse_last_prompt(raw: dict[str, Any]) -> LastPrompt:
-    return LastPrompt(
-        session_id=str(raw.get("sessionId", "")),
-        last_prompt=str(raw.get("lastPrompt", "")),
-        raw=raw,
-    )
-
-
-def _parse_system(raw: dict[str, Any]) -> SystemRecord:
-    parent = raw.get("parentUuid")
-    content = raw.get("content")
-    return SystemRecord(
-        uuid=str(raw.get("uuid", "")),
-        parent_uuid=str(parent) if parent is not None else None,
-        session_id=str(raw.get("sessionId", "")),
-        timestamp=str(raw.get("timestamp", "")),
-        subtype=str(raw.get("subtype", "")),
-        content=str(content) if content is not None else None,
-        raw=raw,
-    )
-
-
-def _parse_file_history(raw: dict[str, Any]) -> FileHistorySnapshot:
-    snap = raw.get("snapshot")
-    return FileHistorySnapshot(
-        message_id=str(raw.get("messageId", "")),
-        snapshot=snap if isinstance(snap, dict) else {},
-        is_snapshot_update=bool(raw.get("isSnapshotUpdate", False)),
         raw=raw,
     )
 
@@ -206,12 +135,12 @@ def _parse_file_history(raw: dict[str, Any]) -> FileHistorySnapshot:
 _DISPATCH: dict[str, object] = {
     "user": _parse_user,
     "assistant": _parse_assistant,
-    "attachment": _parse_attachment,
-    "queue-operation": _parse_queue_operation,
-    "last-prompt": _parse_last_prompt,
-    "system": _parse_system,
-    "file-history-snapshot": _parse_file_history,
 }
+
+# Known types the mapper drops. Only the first set's timestamps count toward
+# the session's start and end.
+_TIMED_OTHER_TYPES = frozenset({"attachment", "queue-operation", "system"})
+_UNTIMED_OTHER_TYPES = frozenset({"last-prompt", "file-history-snapshot"})
 
 
 def parse_line(raw: str, lineno: int = 0) -> IntakeRecord:
@@ -242,6 +171,10 @@ def parse_line(raw: str, lineno: int = 0) -> IntakeRecord:
             fn: Any = handler
             result: IntakeRecord = fn(obj)
             return result
+        if rec_type in _TIMED_OTHER_TYPES:
+            return OtherRecord(type_=rec_type, timestamp=str(obj.get("timestamp", "")), raw=obj)
+        if rec_type in _UNTIMED_OTHER_TYPES:
+            return OtherRecord(type_=rec_type, timestamp=None, raw=obj)
         return UnknownRecord(type_=rec_type, raw=obj)
     return UnknownRecord(type_=str(rec_type), raw=obj)
 

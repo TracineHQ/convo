@@ -13,9 +13,7 @@ Mapping rules:
                                        + 1 tool_calls row per tool_use block
                                          (text + thinking blocks concatenated
                                          into the message's content column)
-* `Attachment` / `QueueOperation`     -> dropped
-* `LastPrompt` / `SystemRecord`       -> dropped
-* `FileHistorySnapshot`               -> dropped
+* `OtherRecord` (attachment, queue-operation, last-prompt, system, file-history-snapshot) -> dropped
 * `UnknownRecord`                     -> dropped
 * a subagent's `agent-<id>.meta.json` -> 1 leading `system` message row
                                          (`map_subagent_meta`)
@@ -253,11 +251,10 @@ def map_subagent_meta(
     )
 
 
-def map_record(  # noqa: PLR0913 — context bag is the FK contract; see docstring
+def map_record(
     record: IntakeRecord,
     *,
     session_id: str,
-    source_file_id: int,  # noqa: ARG001 — kept for orchestrator call symmetry
     seq_counter: dict[str, int],
     existing_message_ids: frozenset[str] = frozenset(),
     existing_tool_call_ids: frozenset[str] = frozenset(),

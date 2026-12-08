@@ -234,7 +234,6 @@ def _build_batches(
     records: list[IntakeRecord],
     *,
     session_id: str,
-    source_file_id: int,
     meta_row: tuple[Any, ...] | None = None,
 ) -> dict[str, list[tuple[Any, ...]]]:
     batches: dict[str, list[tuple[Any, ...]]] = {
@@ -254,7 +253,6 @@ def _build_batches(
         for table, row in map_record(
             rec,
             session_id=session_id,
-            source_file_id=source_file_id,
             seq_counter=seq_counter,
             existing_message_ids=existing_message_ids,
             existing_tool_call_ids=existing_tool_call_ids,
@@ -298,7 +296,6 @@ def _persist(
     batches = _build_batches(
         records,
         session_id=sig.session_id,
-        source_file_id=source_file_id,
         meta_row=_subagent_meta_row(path, sig.session_id, started_at),
     )
     for table, rows in batches.items():

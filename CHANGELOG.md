@@ -135,7 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   say the plugin needs the CLI and give `pipx install tracine-convo` (the shim
   pointed at a git URL). The README lists all nine slash commands, documents
   `index-guard`, `--db`, `--session`, `--tool-exact` and `--fields`, and shows
-  `--format json` instead of the deprecated `search --json`.
+  `--format json` in the `search` usage line.
 - Slash-command docs for `diff`, `info`, `inspect`, `stats` and `summary` said
   `--format=json`, which those commands reject; they take `--json`.
   `/convo:projects` and `/convo:tools` no longer hint a `--limit` they don't

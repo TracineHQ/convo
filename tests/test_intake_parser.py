@@ -531,3 +531,36 @@ def test_parse_file_reads_no_more_of_a_long_line_than_the_limit(
     finally:
         tracemalloc.stop()
     assert peak < 4 * limit
+
+
+@pytest.mark.parametrize("bad_id", [None, 0, False, 12, ["x"]])
+def test_non_string_ids_parse_as_missing(bad_id: object) -> None:
+    """`str(None)` would give every null id the same value "None"."""
+    user = parse_line(
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": bad_id,
+                "message": {
+                    "content": [{"type": "tool_result", "tool_use_id": bad_id, "content": "ok"}],
+                },
+            }
+        )
+    )
+    assistant = parse_line(
+        json.dumps(
+            {
+                "type": "assistant",
+                "uuid": bad_id,
+                "message": {"content": [{"type": "tool_use", "id": bad_id, "name": "Bash"}]},
+            }
+        )
+    )
+    assert isinstance(user, UserMessage)
+    assert isinstance(assistant, AssistantMessage)
+    assert user.uuid == ""
+    assert assistant.uuid == ""
+    assert isinstance(user.blocks[0], ToolResultBlock)
+    assert user.blocks[0].tool_use_id == ""
+    assert isinstance(assistant.blocks[0], ToolUseBlock)
+    assert assistant.blocks[0].id == ""

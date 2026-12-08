@@ -215,6 +215,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Session durations in `stats sessions`, `summary` and `diff` are never
   negative. A clock stepped back mid-session left the last record earlier
   than the first; that session now counts as 0 seconds, as `inspect` shows it.
+- Messages whose `uuid` is null each get their own id. All of them used to
+  become `None`, so only the first was stored. `index` `rows_inserted` and
+  `stats files` message counts now count the rows actually written.
 
 ### Removed
 

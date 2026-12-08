@@ -98,9 +98,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI runs macOS once per push to main, in its own workflow, instead of on every
   pull request. A starved macOS runner no longer holds up a merge. Windows
   stays on pull requests, and the release smoke keeps one macOS cell.
+- Every release job after the build downloads the build's artifact by its ID,
+  so a later job cannot replace the files that get published.
 
 ### Fixed
 
+- The GitHub release job no longer runs when the prerelease check fails.
+  Before, it could create a release marked stable with nothing uploaded to
+  PyPI behind it.
 - `convo search` reads each hit's `position` from `message_positions` instead
   of numbering every message in each hit's session on every query. A search
   with hits in a 32k-message session drops from about 120 ms to 7 to 10 ms

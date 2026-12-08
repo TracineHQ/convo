@@ -51,6 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      # Later jobs download this exact upload. A job that uploads another
+      # artifact named dist gets a new ID, so the download fails instead.
+      dist-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -119,6 +123,7 @@ jobs:
           shasum -a 256 ./*.whl ./*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Upload distribution artifacts
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
@@ -139,7 +144,7 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist-id || 'missing' }}  # empty would download every artifact
           path: dist/
       - name: Strip non-distribution files before publish
         # The build job ships SHA256SUMS alongside the wheel/sdist so the
@@ -154,7 +159,7 @@ jobs:
 
   testpypi-smoke:
     name: Smoke-test TestPyPI install (${{ matrix.python }} on ${{ matrix.os }})
-    needs: testpypi-publish
+    needs: [build, testpypi-publish]
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -176,7 +181,7 @@ jobs:
       - name: Download built distribution (for SHA256SUMS manifest)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist-id || 'missing' }}  # empty would download every artifact
           path: dist/
       - name: Install tracine-convo from TestPyPI with --require-hashes
         shell: bash
@@ -268,7 +273,7 @@ jobs:
 
   publish-to-pypi:
     name: Publish to PyPI (production)
-    needs: [testpypi-smoke, detect-prerelease]
+    needs: [build, testpypi-smoke, detect-prerelease]
     if: needs.detect-prerelease.outputs.is_prerelease == 'false'
     runs-on: ubuntu-latest
     # Required for PyPI Trusted Publisher: the GitHub environment binds the
@@ -284,7 +289,7 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist-id || 'missing' }}  # empty would download every artifact
           path: dist
       - name: Strip non-distribution files before publish
         run: rm -f dist/SHA256SUMS
@@ -295,16 +300,21 @@ jobs:
 
   github-release:
     name: Draft GitHub Release with notes and assets
-    needs: [publish-to-pypi, testpypi-smoke, detect-prerelease]
-    # Run for both stable and prerelease tags. For prerelease tags
-    # `publish-to-pypi` is skipped (gated by detect-prerelease), so accept
-    # `success` OR `skipped` on that dependency. testpypi-smoke must
-    # always have succeeded — that's the gate that proves the artifacts
-    # are sane.
+    needs: [build, publish-to-pypi, testpypi-smoke, detect-prerelease]
+    # Run for both stable and prerelease tags. detect-prerelease must
+    # succeed. publish-to-pypi must succeed, except on a prerelease tag,
+    # where it is skipped by design. testpypi-smoke must always have
+    # succeeded: that's the gate that proves the artifacts are sane.
+    # always() would let this job run after a failed need, so every check
+    # is spelled out here.
     if: |
       always() &&
+      needs.build.result == 'success' &&
+      needs.detect-prerelease.result == 'success' &&
       needs.testpypi-smoke.result == 'success' &&
-      (needs.publish-to-pypi.result == 'success' || needs.publish-to-pypi.result == 'skipped')
+      (needs.publish-to-pypi.result == 'success' ||
+      (needs.publish-to-pypi.result == 'skipped' &&
+      needs.detect-prerelease.outputs.is_prerelease == 'true'))
     runs-on: ubuntu-latest
     permissions:
       # Needed to create the Release and upload assets.
@@ -316,7 +326,7 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist-id || 'missing' }}  # empty would download every artifact
           path: dist
       - name: Strip non-distribution files before release upload
         run: rm -f dist/SHA256SUMS

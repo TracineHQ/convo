@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import sys
@@ -17,7 +18,9 @@ from convo.db import Database
 from tests._seed import seed_source_file
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from typing import BinaryIO
 
 
 _NAME_RE = re.compile(r"^convo-\d{8}-\d{6}-\d{6}\.db$")
@@ -205,3 +208,124 @@ def test_restore_leaves_db_owner_only(db: Database, tmp_path: Path) -> None:
     db.restore_snapshot(snap)
     mode = stat.S_IMODE(db.path.stat().st_mode)
     assert mode == 0o600, f"expected 0o600, got 0o{mode:o}"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX permissions not enforced on Windows",
+)
+@pytest.mark.usefixtures("umask_022")
+def test_backup_snapshot_creates_its_dirs_owner_only(db: Database, tmp_path: Path) -> None:
+    seed_source_file(db, path="/seed/a.jsonl")
+    db.backup_snapshot(tmp_path / "snaps" / "convo")
+    assert stat.S_IMODE((tmp_path / "snaps").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "snaps" / "convo").stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX permissions not enforced on Windows",
+)
+@pytest.mark.usefixtures("umask_022")
+def test_restore_staging_is_owner_only_while_it_is_written(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    seed_source_file(db, path="/a.jsonl")
+    snap = db.backup_snapshot(tmp_path)
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    real_copy = shutil.copyfileobj
+    modes: list[int] = []
+
+    def spy_copy(fsrc: BinaryIO, fdst: BinaryIO) -> None:
+        modes.append(stat.S_IMODE(staging.lstat().st_mode))
+        real_copy(fsrc, fdst)
+        modes.append(stat.S_IMODE(staging.lstat().st_mode))
+
+    with patch.object(shutil, "copyfileobj", spy_copy):
+        db.restore_snapshot(snap)
+
+    assert modes == [0o600, 0o600]
+    assert stat.S_IMODE(db.path.stat().st_mode) == 0o600
+
+
+def _plant_symlink_to_file(staging: Path, tmp_path: Path) -> Path:
+    target = tmp_path / "elsewhere.db"
+    target.write_bytes(b"not mine")
+    staging.symlink_to(target)
+    return target
+
+
+def _plant_dangling_symlink(staging: Path, tmp_path: Path) -> Path:
+    target = tmp_path / "missing.db"
+    staging.symlink_to(target)
+    return target
+
+
+def _plant_directory(staging: Path, tmp_path: Path) -> Path:
+    staging.mkdir()
+    return tmp_path / "unused"
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        pytest.param(
+            _plant_symlink_to_file,
+            id="symlink",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges"),
+        ),
+        pytest.param(
+            _plant_dangling_symlink,
+            id="dangling-symlink",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges"),
+        ),
+        pytest.param(_plant_directory, id="directory"),
+    ],
+)
+def test_restore_refuses_a_staging_path_that_is_not_a_regular_file(
+    db: Database,
+    tmp_path: Path,
+    plant: Callable[[Path, Path], Path],
+) -> None:
+    seed_source_file(db, path="/keep.jsonl")
+    snap = db.backup_snapshot(tmp_path / "snaps")
+    seed_source_file(db, path="/later.jsonl")
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    target = plant(staging, tmp_path)
+    target_bytes = target.read_bytes() if target.exists() else None
+
+    with pytest.raises(FileExistsError, match="not a regular file"):
+        db.restore_snapshot(snap)
+
+    # Nothing was followed, removed or replaced, and the live DB is still open.
+    assert staging.is_symlink() or staging.is_dir()
+    assert (target.read_bytes() if target.exists() else None) == target_bytes
+    assert not db.path.is_symlink()
+    assert db.conn is not None
+    rows = db.conn.execute("SELECT path FROM source_files ORDER BY path").fetchall()
+    assert [r[0] for r in rows] == ["/keep.jsonl", "/later.jsonl"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX permissions not enforced on Windows",
+)
+@pytest.mark.usefixtures("umask_022")
+def test_restore_replaces_a_staging_file_a_killed_restore_left(
+    db: Database,
+    tmp_path: Path,
+) -> None:
+    seed_source_file(db, path="/a.jsonl")
+    snap = db.backup_snapshot(tmp_path)
+    staging = db.path.with_name(f"{db.path.name}.restoring")
+    staging.write_bytes(b"half a database")
+    staging.chmod(0o644)
+
+    db.restore_snapshot(snap)
+
+    assert not staging.exists()
+    assert stat.S_IMODE(db.path.stat().st_mode) == 0o600
+    assert db.conn is not None
+    rows = db.conn.execute("SELECT path FROM source_files").fetchall()
+    assert [r[0] for r in rows] == ["/a.jsonl"]

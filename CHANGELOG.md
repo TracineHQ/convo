@@ -134,6 +134,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example uses `--format json`.
 - `LICENSE` is the official Apache 2.0 text again. Sections 6 and 9 had been
   reworded.
+- Snapshots and the restore staging file are created `0600` before anything
+  is written into them, instead of at the umask and tightened afterwards, and
+  directories made for them are `0700`. `convo backup` refuses a symlink at
+  the destination with the usual "already exists" error and leaves it alone;
+  restore refuses a `<db>.restoring` that is not a regular file. The plugin
+  hooks run under `umask 077`, so `~/.claude/convo-hook-errors.log` is created
+  `0600`.
 
 ### Removed
 

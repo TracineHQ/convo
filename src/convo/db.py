@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sqlite3 as _sql
+import stat
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -64,6 +65,13 @@ _ERR_RESTORE_BAD_DB = "Snapshot source is not a usable convo DB: {src} ({reason}
 _ERR_RESTORE_FROM_FUTURE = (
     "Snapshot at {src} is from a newer schema version "
     "(snapshot {snapshot_v} > current {current_v}); refusing to restore"
+)
+_ERR_RESTORE_STAGING_NOT_FILE = (
+    "Restore staging path {path} exists and is not a regular file; refusing to restore"
+)
+# Exclusive, owner-only creation that never follows a symlink at the path.
+_PRIVATE_CREATE_FLAGS: int = (
+    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 )
 
 
@@ -135,6 +143,47 @@ def _discover_migrations(
     if versions != list(range(1, len(versions) + 1)):
         raise RuntimeError(_ERR_MIGRATION_GAP.format(versions=versions))
     return [(v, found[v][0], found[v][1]) for v in versions]
+
+
+def _create_private_file(path: Path) -> int:
+    """Create `path` empty and owner-only (0o600) and return a write-only fd.
+
+    The mode applies at creation, so the file is never readable by others
+    while it is filled. O_EXCL fails with FileExistsError if anything is
+    already at `path`, a symlink included (dangling or not), so a planted
+    path is never followed or truncated.
+    """
+    return os.open(path, _PRIVATE_CREATE_FLAGS, 0o600)
+
+
+def _remove_stale_staging(staging: Path) -> None:
+    """Remove a regular file a killed restore left at `staging`; refuse anything else.
+
+    A symlink, directory or other special file there is not convo's, so
+    restore stops without following or deleting it.
+    """
+    try:
+        mode = staging.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise FileExistsError(_ERR_RESTORE_STAGING_NOT_FILE.format(path=staging))
+    staging.unlink()
+
+
+def _make_private_dirs(path: Path) -> None:
+    """Create `path` and its missing parents owner-only (0o700).
+
+    `Path.mkdir(parents=True)` gives missing parents the default mode; here
+    every directory created is 0o700. Existing directories are left alone.
+    """
+    missing: list[Path] = []
+    current = path
+    while not current.exists() and current != current.parent:
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
 
 
 def _chmod_sidecars(db_path: Path) -> None:
@@ -280,15 +329,18 @@ class Database:
         if self.conn.execute("SELECT COUNT(*) FROM source_files").fetchone()[0] == 0:
             raise RuntimeError(_ERR_BACKUP_EMPTY_DB.format(path=self.path))
         dest_path = Path(dest).expanduser()
-        if dest_path.exists():
-            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest_path))
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        self._check_snapshot_space(dest_path.parent)
+        _make_private_dirs(dest_path.parent)
+        # VACUUM INTO fills an existing empty file and keeps its mode (its
+        # journal takes the same mode). Left to create the file itself it uses
+        # the process umask, often 0o644, and follows a symlink at `dest`.
+        # A refusal raises here, before the cleanup below can unlink anything.
         try:
+            os.close(_create_private_file(dest_path))
+        except FileExistsError:
+            raise FileExistsError(_ERR_BACKUP_DEST_EXISTS.format(dest=dest_path)) from None
+        try:
+            self._check_snapshot_space(dest_path.parent)
             self.conn.execute("VACUUM INTO ?", (str(dest_path),))
-            # VACUUM INTO honors the process umask (often 0o644). Snapshot may
-            # contain prompt/response text — tighten to owner-only by default.
-            dest_path.chmod(0o600)
         except BaseException:
             # A partial snapshot would sort newest and be what `restore
             # --latest` picks; never leave one behind.
@@ -311,7 +363,7 @@ class Database:
 
     def backup_snapshot(self, snapshot_dir: Path | str | None = None) -> Path:
         target_dir = resolve_snapshot_dir(snapshot_dir, self.path)
-        target_dir.mkdir(parents=True, exist_ok=True)
+        _make_private_dirs(target_dir)
         timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
         dest = target_dir / f"convo-{timestamp}.db"
         self.backup(dest)
@@ -340,19 +392,24 @@ class Database:
                     current_v=SCHEMA_VERSION,
                 ),
             )
-        self.close()
-        for suffix in ("-wal", "-shm"):
-            Path(str(self.path) + suffix).unlink(missing_ok=True)
         # Copy snapshot to a sibling tempfile of the live DB, then atomic-replace.
         # Same-FS guarantees the os.replace is atomic and the user's snapshot file
         # is preserved (never moved). Staging file is unlinked on partial failure
         # so a crashed restore never leaves orphan `.restoring` files behind.
+        # It is created owner-only and written through its own fd, before the
+        # live DB is touched, so a refusal leaves everything as it was.
         staging = self.path.with_name(f"{self.path.name}.restoring")
+        _remove_stale_staging(staging)
+        out = os.fdopen(_create_private_file(staging), "wb")
         try:
-            shutil.copyfile(src_path, staging)
-            staging.chmod(0o600)
+            self.close()
+            for suffix in ("-wal", "-shm"):
+                Path(str(self.path) + suffix).unlink(missing_ok=True)
+            with out, src_path.open("rb") as snapshot:
+                shutil.copyfileobj(snapshot, out)
             os.replace(staging, self.path)  # noqa: PTH105 — atomic-replace; tests patch os.replace
         except BaseException:
+            out.close()
             staging.unlink(missing_ok=True)
             raise
         self.open()

@@ -43,6 +43,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `convo index` skips a transcript whose size, modification time, change
+  time and inode number all match the last run, without reading it, and
+  hashes the rest as before. Git compares these stat fields, along with
+  owner and mode, before it trusts a tracked file. Schema v9 (migration
+  `0009_source_files_ctime_ino.sql`) stores the change time and inode, so a
+  rewrite at the same size whose mtime was put back is still re-indexed;
+  each transcript is hashed once more after the upgrade. On Windows, where
+  `st_ctime` is the creation time, only a rewrite that replaces the file is
+  caught that way. A file indexed within 3 s of its last write is hashed
+  again on the next run, since a same-size rewrite inside one timestamp tick
+  keeps its mtime. A no-change run over 4,214 synthetic transcripts took
+  about a quarter of the CPU time. An index run now checkpoints only when the
+  WAL passes 100,000 pages (about 400 MB) instead of 1,000, and once more at
+  the end, which cut the time a large first index spends in commits by about
+  a third.
+- Schema v8 (migration `0008_tool_calls_started_index.sql`) indexes
+  `tool_calls.started_at`. With it, `summary`, `diff` and `stats` read only
+  the `--since` window: tool calls come from the index, and the first user
+  message of each session in the window is looked up per session instead of
+  by grouping every message in the DB (`stats commands` and `summary` still
+  group when the window holds at least half the sessions, which is cheaper
+  there). Their output is unchanged.
 - `search`, `stats`, `summary`, `diff` and `sessions` leave SDK sessions out
   by default: those whose entrypoint is `sdk-cli` (headless `claude -p`),
   `sdk-py`, `sdk-ts` or `sdk-inferred`. Interactive (`cli`) sessions and

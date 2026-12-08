@@ -52,6 +52,9 @@ CREATE INDEX idx_tool_calls_name_session ON tool_calls(name, session_id);
 -- index idx_tool_calls_session
 CREATE INDEX idx_tool_calls_session ON tool_calls(session_id);
 
+-- index idx_tool_calls_started
+CREATE INDEX idx_tool_calls_started ON tool_calls(started_at);
+
 -- index idx_tool_results_message
 CREATE INDEX idx_tool_results_message ON tool_results(message_id);
 
@@ -141,7 +144,7 @@ CREATE TABLE "source_files" (
     sha256          TEXT,
     last_indexed_at TEXT NOT NULL,
     message_count   INTEGER NOT NULL DEFAULT 0
-) STRICT;
+, ctime_ns INTEGER, ino INTEGER) STRICT;
 
 -- table tool_calls
 CREATE TABLE tool_calls (

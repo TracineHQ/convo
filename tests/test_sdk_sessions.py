@@ -114,7 +114,7 @@ def test_migration_0007_backfills_from_stored_raw_json(db_path: Path) -> None:
 
     with Database(db_path) as db:
         assert db.conn is not None
-        assert db.schema_version() == 7
+        assert db.schema_version() == 9
         got = dict(db.conn.execute("SELECT id, entrypoint FROM sessions").fetchall())
     assert got == {
         "cli": "cli",

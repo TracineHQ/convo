@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from convo.analytics._constants import FIRST_USER_SEQ
 from convo.read._db_access import open_ro
 from convo.read.filters import interactive_sessions, since_iso, top_level_sessions, until_iso
 
@@ -103,10 +104,20 @@ def _first_messages(
     if sdk is not None:
         where.append(sdk)
 
-    # Subquery: for each session, find the MIN(seq) among that session's user
-    # messages, then JOIN back to fetch the content.
     # WHERE clause is built from a fixed allow-list above; binds are parameterized.
     where_sql = " AND ".join(where)
+    if cutoff is not None and _window_is_narrow(conn, cutoff):
+        # Window-bounded: see FIRST_USER_SEQ.
+        windowed_sql = (
+            "SELECT m.content AS content "
+            "FROM messages m "
+            "JOIN sessions s ON s.id = m.session_id "
+            "WHERE " + where_sql + " AND m.seq = " + FIRST_USER_SEQ
+        )
+        return conn.execute(windowed_sql, params).fetchall()
+    # All time, or a window that holds most of it: for each session, find the
+    # MIN(seq) among that session's user messages, then JOIN back to fetch
+    # the content. Both forms return the same rows.
     base_sql = (
         "SELECT m.content AS content "
         "FROM messages m "
@@ -121,6 +132,21 @@ def _first_messages(
     )
     sql = base_sql + where_sql
     return conn.execute(sql, params).fetchall()
+
+
+def _window_is_narrow(conn: sqlite3.Connection, cutoff: str) -> bool:
+    """True if fewer than half the sessions started at or after `cutoff`.
+
+    The per-session lookup (FIRST_USER_SEQ) costs about twice as much per
+    message as grouping the whole history, so it wins only while the window
+    holds less than about half of it. Session start times stand in for where
+    the messages fall; a wrong guess costs time, never rows.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(started_at >= ?), 0) FROM sessions", (cutoff,)
+    ).fetchone()
+    total, inside = int(row[0]), int(row[1])
+    return inside * 2 < total
 
 
 def _normalize(content: str) -> str:

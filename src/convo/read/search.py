@@ -15,6 +15,7 @@ from convo.db import STORED_POSITIONS_SCHEMA_VERSION
 from convo.read._db_access import open_ro
 from convo.read.filters import interactive_sessions
 from convo.read.filters import since_iso as _filters_since_iso
+from convo.read.filters import until_iso as _filters_until_iso
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -201,6 +202,8 @@ class _Filters:
 
     fts_match: str
     since_iso: str | None
+    until_iso: str
+    """Upper bound paired with `since_iso`; unused when `since_iso` is None."""
     project: str | None
     tool: str | None
     session: str | None
@@ -244,6 +247,7 @@ def search(  # noqa: PLR0913
         filters = _Filters(
             fts_match=fts_match,
             since_iso=_filters_since_iso(since),
+            until_iso=_filters_until_iso(),
             project=project,
             tool=tool,
             session=session,
@@ -283,6 +287,7 @@ def count_matches(  # noqa: PLR0913
         filters = _Filters(
             fts_match=fts_match,
             since_iso=_filters_since_iso(since),
+            until_iso=_filters_until_iso(),
             project=project,
             tool=tool,
             session=session,
@@ -374,8 +379,8 @@ def _message_branch(filters: _Filters, *, count_only: bool = False) -> tuple[str
     where: list[str] = ["messages_fts MATCH ?"]
     params: list[object] = [filters.fts_match]
     if filters.since_iso is not None:
-        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ?")
-        params.append(filters.since_iso)
+        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ? AND m.timestamp <= ?")
+        params.extend((filters.since_iso, filters.until_iso))
     if filters.project is not None:
         where.append("s.project_path = ?")
         params.append(filters.project)
@@ -407,8 +412,8 @@ def _tool_call_branch(filters: _Filters, *, count_only: bool = False) -> tuple[s
     where: list[str] = ["tool_calls_fts MATCH ?"]
     params: list[object] = [filters.fts_match]
     if filters.since_iso is not None:
-        where.append("tc.started_at IS NOT NULL AND tc.started_at >= ?")
-        params.append(filters.since_iso)
+        where.append("tc.started_at IS NOT NULL AND tc.started_at >= ? AND tc.started_at <= ?")
+        params.extend((filters.since_iso, filters.until_iso))
     if filters.project is not None:
         where.append("s.project_path = ?")
         params.append(filters.project)
@@ -447,8 +452,8 @@ def _tool_result_branch(filters: _Filters, *, count_only: bool = False) -> tuple
     where: list[str] = ["tool_results_fts MATCH ?"]
     params: list[object] = [filters.fts_match]
     if filters.since_iso is not None:
-        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ?")
-        params.append(filters.since_iso)
+        where.append("m.timestamp IS NOT NULL AND m.timestamp >= ? AND m.timestamp <= ?")
+        params.extend((filters.since_iso, filters.until_iso))
     if filters.project is not None:
         where.append("s.project_path = ?")
         params.append(filters.project)

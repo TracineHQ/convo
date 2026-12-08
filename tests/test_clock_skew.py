@@ -84,3 +84,59 @@ def test_clock_stepped_back_mid_session_gives_no_negative_duration(
 
     inspect = _json(capsys, "inspect", "aaaa0000")["inspect"]
     assert inspect["session"]["ended_at"] < inspect["session"]["started_at"]
+
+
+_PAST = "11111111-0000-4000-8000-000000000000"
+_SOON = "22222222-0000-4000-8000-000000000000"
+_FAR = "33333333-0000-4000-8000-000000000000"
+
+
+@pytest.fixture
+def future_dated(projects: Path, capsys: pytest.CaptureFixture[str]) -> Path:
+    """One session an hour ago, one dated three days ahead and one at the end of 9999."""
+    now = datetime.now(UTC)
+    _write_session(projects, _PAST, [now - timedelta(hours=1), now - timedelta(minutes=59)])
+    _write_session(projects, _SOON, [now + timedelta(days=3), now + timedelta(days=3, minutes=1)])
+    end_of_time = datetime(9999, 12, 31, 23, 59, 58, tzinfo=UTC)
+    _write_session(projects, _FAR, [end_of_time, end_of_time + timedelta(seconds=1)])
+    _index(projects, capsys)
+    return projects
+
+
+@pytest.mark.usefixtures("future_dated")
+def test_inspect_latest_skips_future_dated_sessions(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _json(capsys, "inspect", "--latest")["inspect"]["session"]["id"] == _PAST
+    # Still reachable by id.
+    assert _json(capsys, "inspect", "33333333")["inspect"]["session"]["id"] == _FAR
+
+
+@pytest.mark.usefixtures("future_dated")
+def test_since_windows_end_now(capsys: pytest.CaptureFixture[str]) -> None:
+    listed = _json(capsys, "sessions", "--since", "1d")["sessions"]["items"]
+    assert [s["id"] for s in listed] == [_PAST]
+
+    stats_total = _json(capsys, "stats", "sessions", "--since", "1d")["stats"]["total"]
+    diff_count = _json(capsys, "diff", "--since", "1d")["diff"]["current"]["sessions_count"]
+    assert stats_total == diff_count == 1
+
+    hits = _json(capsys, "search", "kafka", "--since", "1d")["search"]["hits"]
+    assert {h["session_id"] for h in hits} == {_PAST}
+
+    model = _json(capsys, "stats", "model", "--since", "1d")["stats"]
+    assert model["total"] == 1
+
+
+@pytest.mark.usefixtures("future_dated")
+def test_plain_sessions_list_still_shows_stored_dates(capsys: pytest.CaptureFixture[str]) -> None:
+    listed = _json(capsys, "sessions")["sessions"]["items"]
+    assert [s["id"] for s in listed] == [_FAR, _SOON, _PAST]
+
+
+def test_inspect_latest_falls_back_to_a_future_dated_session(
+    projects: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    soon = datetime.now(UTC) + timedelta(days=3)
+    _write_session(projects, _SOON, [soon, soon + timedelta(minutes=1)])
+    _index(projects, capsys)
+    assert _json(capsys, "inspect", "--latest")["inspect"]["session"]["id"] == _SOON

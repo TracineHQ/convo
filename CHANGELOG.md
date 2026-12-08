@@ -221,6 +221,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `convo inspect` opens a session whose id has uppercase letters, as
   `search --session` does. It lowercased what you typed, so even the exact id
   missed; now an exact id matches as typed and a prefix ignores case.
+- `--since` windows end now, with five minutes allowed for clock skew, so a
+  session dated in the future no longer falls inside every window.
+  `inspect --latest` passes over such sessions too. `convo sessions` without
+  `--since` still lists them first, by their stored date.
 
 ### Removed
 

@@ -11,6 +11,8 @@ import importlib
 import sqlite3
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
 from convo.analytics import diff
 from convo.analytics._constants import SECONDS_PER_DAY
 
@@ -39,6 +41,15 @@ def _stub_conn(mocker: MockerFixture) -> tuple[sqlite3.Connection, MagicMock]:
     return cast("sqlite3.Connection", conn), conn
 
 
+_UNTIL = "2024-01-02T00:05:00.000000Z"
+
+
+@pytest.fixture(autouse=True)
+def _fixed_until(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the upper bound `--since` windows add, so the bound SQL params are fixed."""
+    monkeypatch.setattr(stats_tools_mod, "until_iso", lambda: _UNTIL)
+
+
 # ---- stats_tools._where_and_params
 
 
@@ -53,8 +64,10 @@ class TestWhereAndParams:
         where_sql, params, needs_join = stats_tools_mod._where_and_params(
             cutoff="2024-01-01T00:00:00.000Z", project=None
         )
-        assert where_sql == " WHERE tc.started_at IS NOT NULL AND tc.started_at >= ?"
-        assert params == ["2024-01-01T00:00:00.000Z"]
+        assert where_sql == (
+            " WHERE tc.started_at IS NOT NULL AND tc.started_at >= ? AND tc.started_at <= ?"
+        )
+        assert params == ["2024-01-01T00:00:00.000Z", _UNTIL]
         assert needs_join is False
 
     def test_only_project(self) -> None:
@@ -71,10 +84,11 @@ class TestWhereAndParams:
         )
         assert (
             where_sql
-            == " WHERE tc.started_at IS NOT NULL AND tc.started_at >= ? AND s.project_path = ?"
+            == " WHERE tc.started_at IS NOT NULL AND tc.started_at >= ? AND tc.started_at <= ?"
+            " AND s.project_path = ?"
         )
         # Param order matches WHERE clause order.
-        assert params == ["2024-01-01T00:00:00.000Z", "/proj/x"]
+        assert params == ["2024-01-01T00:00:00.000Z", _UNTIL, "/proj/x"]
         assert needs_join is True
 
 
@@ -104,7 +118,7 @@ class TestTopByFrequency:
         stats_tools_mod._top_by_frequency(conn, cutoff="2024-01-01T00:00:00.000Z", project=None)
         sql, params = mock.execute.call_args.args
         assert "JOIN sessions" not in sql
-        assert params == ["2024-01-01T00:00:00.000Z", stats_tools_mod._TOP_FREQ_LIMIT]
+        assert params == ["2024-01-01T00:00:00.000Z", _UNTIL, stats_tools_mod._TOP_FREQ_LIMIT]
 
 
 # ---- stats_tools._error_rates
@@ -126,7 +140,7 @@ class TestErrorRates:
         sql, params = mock.execute.call_args.args
         assert "JOIN sessions s ON s.id = tc.session_id" in sql
         assert "LEFT JOIN tool_results tr ON tr.tool_call_id = tc.id" in sql
-        assert params == ["2024-01-01T00:00:00.000Z", "/proj/x"]
+        assert params == ["2024-01-01T00:00:00.000Z", _UNTIL, "/proj/x"]
 
 
 # ---- stats_sessions

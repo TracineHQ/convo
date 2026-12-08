@@ -220,7 +220,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
 - `convo inspect <session-id> | --latest [--json] [--full] [--timeline]
   [--from-message N] [--to-message M] [--max-chars N]` -- session timeline
   with inline tool calls. Accepts a UUID prefix; ambiguous prefixes list
-  candidates. `--latest` resolves the most recently started session. `--full`
+  candidates. `--latest` resolves the most recently started session, passing
+  over any dated in the future. `--full`
   lifts the 50-message cap. `--from-message`/`--to-message` select a 1-indexed
   inclusive range. `--max-chars` sets the per-message content and tool-call
   input limit (defaults 200 and 80, or 80 with `--timeline`); `--max-chars 0`

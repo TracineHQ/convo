@@ -9,7 +9,13 @@ from unittest.mock import patch
 import pytest
 
 from convo.read import filters as _filters_mod
-from convo.read.filters import ProjectResolveError, parse_span, resolve_project_path, since_iso
+from convo.read.filters import (
+    ProjectResolveError,
+    parse_span,
+    resolve_project_path,
+    since_iso,
+    until_iso,
+)
 
 
 def test_parse_span_days() -> None:
@@ -140,6 +146,18 @@ def test_since_iso_includes_fractional_seconds_for_lex_compare() -> None:
         f"record {record_ts!r} should be included (>= cutoff {cutoff!r}) "
         "but lex-compare excludes it"
     )
+
+
+def test_until_iso_is_now_plus_skew_and_bounds_future_rows() -> None:
+    fixed_now = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
+    with patch.object(_filters_mod, "datetime", autospec=True) as mock_dt:
+        mock_dt.now.return_value = fixed_now
+        upper = until_iso()
+
+    assert upper == "2024-01-01T12:05:00.000000Z"
+    assert upper >= "2024-01-01T12:04:59.999Z"
+    assert upper < "2024-01-04T12:00:00.000Z"
+    assert upper < "9999-12-31T23:59:59.999Z"
 
 
 def _make_projects_db(tmp_path) -> sqlite3.Connection:

@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from convo.read._db_access import open_ro
-from convo.read.filters import has_entrypoint, interactive_sessions, top_level_sessions
+from convo.read.filters import (
+    has_entrypoint,
+    interactive_sessions,
+    top_level_sessions,
+    until_iso,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +49,8 @@ def list_sessions(  # noqa: PLR0913 -- keyword-only filters
         params.append(project)
 
     if since_iso is not None:
-        conditions.append("s.started_at >= ?")
-        params.append(since_iso)
+        conditions.append("s.started_at >= ? AND s.started_at <= ?")
+        params.extend((since_iso, until_iso()))
 
     params.append(limit)
 

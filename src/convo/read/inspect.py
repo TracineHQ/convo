@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from convo.intake.subagents import SUBAGENT_SESSION_LIKE
 from convo.read._db_access import open_ro
-from convo.read.filters import has_entrypoint
+from convo.read.filters import has_entrypoint, until_iso
 from convo.read.prose import TimelineEvent
 
 if TYPE_CHECKING:
@@ -158,20 +158,24 @@ def resolve_session_id(db: Database, prefix: str) -> str:
 
 
 def resolve_latest_session(db: Database) -> str:
-    """Return the most recent session id by `started_at DESC`, NULLs last.
+    """Return the most recent session id by `started_at DESC`.
 
-    Subagent sessions are skipped: the latest session is the one a person
-    started, not one of its helpers. Raises ``RuntimeError("no sessions in DB")``
-    when the table has no other session.
+    Sessions dated in the future (past `until_iso`, written while a clock ran
+    fast) and sessions with no start time come after every other session, so
+    a bad date cannot stay "latest" forever. Subagent sessions are skipped:
+    the latest session is the one a person started, not one of its helpers.
+    Raises ``RuntimeError("no sessions in DB")`` when the table has no other
+    session.
     """
     ro = open_ro(db.path)
     try:
-        # NULLs LAST: ORDER BY started_at IS NULL puts non-NULLs first, then
-        # ORDER BY started_at DESC picks the newest among the timestamped rows.
+        # The first ORDER BY term is 0 for a start time up to now and 1 for a
+        # future or NULL one. started_at DESC then picks the newest in the
+        # group, and sorts NULLs after the future-dated rows.
         row = ro.execute(
             "SELECT id FROM sessions WHERE id NOT LIKE ? "
-            "ORDER BY (started_at IS NULL), started_at DESC LIMIT 1",
-            (SUBAGENT_SESSION_LIKE,),
+            "ORDER BY (started_at IS NULL OR started_at > ?), started_at DESC LIMIT 1",
+            (SUBAGENT_SESSION_LIKE, until_iso()),
         ).fetchone()
     finally:
         ro.close()

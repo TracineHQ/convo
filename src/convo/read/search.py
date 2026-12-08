@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from convo.db import STORED_POSITIONS_SCHEMA_VERSION
 from convo.read._db_access import open_ro
-from convo.read.filters import interactive_sessions
+from convo.read.filters import interactive_sessions, like_literal
 from convo.read.filters import since_iso as _filters_since_iso
 from convo.read.filters import until_iso as _filters_until_iso
 
@@ -385,8 +385,8 @@ def _message_branch(filters: _Filters, *, count_only: bool = False) -> tuple[str
         where.append("s.project_path = ?")
         params.append(filters.project)
     if filters.session is not None:
-        where.append("s.id LIKE ?")
-        params.append(filters.session + "%")
+        where.append("s.id LIKE ? ESCAPE '\\'")
+        params.append(like_literal(filters.session) + "%")
     if filters.sdk_clause is not None:
         where.append(filters.sdk_clause)
     snip = _snippet("messages_fts", 0, filters.snippet_tokens)
@@ -418,15 +418,15 @@ def _tool_call_branch(filters: _Filters, *, count_only: bool = False) -> tuple[s
         where.append("s.project_path = ?")
         params.append(filters.project)
     if filters.session is not None:
-        where.append("s.id LIKE ?")
-        params.append(filters.session + "%")
+        where.append("s.id LIKE ? ESCAPE '\\'")
+        params.append(like_literal(filters.session) + "%")
     if filters.tool is not None:
         if filters.tool_exact:
             where.append("tc.name = ?")
             params.append(filters.tool)
         else:
-            where.append("tc.name LIKE ?")
-            params.append(filters.tool + "%")
+            where.append("tc.name LIKE ? ESCAPE '\\'")
+            params.append(like_literal(filters.tool) + "%")
     if filters.sdk_clause is not None:
         where.append(filters.sdk_clause)
     snip = _snippet("tool_calls_fts", 1, filters.snippet_tokens)
@@ -458,15 +458,15 @@ def _tool_result_branch(filters: _Filters, *, count_only: bool = False) -> tuple
         where.append("s.project_path = ?")
         params.append(filters.project)
     if filters.session is not None:
-        where.append("s.id LIKE ?")
-        params.append(filters.session + "%")
+        where.append("s.id LIKE ? ESCAPE '\\'")
+        params.append(like_literal(filters.session) + "%")
     if filters.tool is not None:
         if filters.tool_exact:
             where.append("tc.name = ?")
             params.append(filters.tool)
         else:
-            where.append("tc.name LIKE ?")
-            params.append(filters.tool + "%")
+            where.append("tc.name LIKE ? ESCAPE '\\'")
+            params.append(like_literal(filters.tool) + "%")
     if filters.sdk_clause is not None:
         where.append(filters.sdk_clause)
     snip = _snippet("tool_results_fts", 0, filters.snippet_tokens)

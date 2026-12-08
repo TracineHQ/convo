@@ -225,6 +225,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session dated in the future no longer falls inside every window.
   `inspect --latest` passes over such sessions too. `convo sessions` without
   `--since` still lists them first, by their stored date.
+- `--project`, and `search --session` and `--tool`, take `%` and `_` as plain
+  characters. They were SQL wildcards, so `--project _` matched every project
+  and `--project my_serv` picked `/x/my-service`.
 
 ### Removed
 

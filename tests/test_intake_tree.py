@@ -533,6 +533,28 @@ def test_a_finished_run_shrugs_off_an_end_checkpoint_the_disk_has_no_room_for() 
     assert conn.sql[-1] == "PRAGMA wal_autocheckpoint = 1000"
 
 
+class _CorruptConn(_RecordingConn):
+    """A connection whose checkpoint fails on something other than storage."""
+
+    @override
+    def execute(self, sql: str) -> _RecordingConn:
+        if "wal_checkpoint(" in sql:
+            exc = sqlite3.DatabaseError("database disk image is malformed")
+            exc.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+            raise exc
+        return super().execute(sql)
+
+
+def test_an_end_checkpoint_error_that_is_not_storage_still_raises() -> None:
+    conn = _CorruptConn()
+    acc = orchestrator._TreeAccumulator(indexed=1)
+    with (
+        pytest.raises(sqlite3.DatabaseError, match="malformed"),
+        orchestrator._fewer_checkpoints(conn, acc, enabled=True),
+    ):
+        pass
+
+
 def test_a_run_that_stops_on_an_error_skips_the_end_checkpoint() -> None:
     # On a full disk the checkpoint's own write would fail too, and its error
     # would replace the one the run stopped on.

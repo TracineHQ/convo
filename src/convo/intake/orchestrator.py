@@ -671,7 +671,8 @@ def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> It
     The checkpoint is the write that grows the DB file, so on a nearly full
     disk it can fail after every transcript was indexed. Like SQLite's own
     autocheckpoint, it then gives up quietly: every commit is already in the
-    WAL, and a later checkpoint or the last close folds it in.
+    WAL, and a later checkpoint or the last close folds it in once the disk
+    has room.
     """
     if not enabled:
         yield

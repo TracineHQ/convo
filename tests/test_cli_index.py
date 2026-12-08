@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
-from typing import TYPE_CHECKING
+import time
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from convo.cli import _resolve_projects_dir, main
 from convo.db import Database
+from convo.intake.orchestrator import IndexReport, index_tree
+from tests.perf._synth import write_transcript
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -419,3 +423,49 @@ def test_index_guard_shows_terminal_escapes_in_redirected_path_as_text(
 
     assert main(["index-guard", "--path", str(pointer), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["guard"]["path"] == str(target)
+
+
+def test_index_stops_at_a_full_disk_and_keeps_what_it_indexed(
+    live_db: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "projects"
+    indexed = "33333333-3333-4333-8333-333333333333"
+    write_transcript(root / "proj" / f"{indexed}.jsonl", indexed, start=0, count=8)
+    assert main(["index", "--projects-dir", str(root), "--json"]) == 0
+    capsys.readouterr()
+    for sid in ("44444444-4444-4444-8444-444444444440", "44444444-4444-4444-8444-444444444441"):
+        path = root / "proj" / f"{sid}.jsonl"
+        write_transcript(path, sid, start=0, count=200)
+        os.utime(path, (time.time() - 600, time.time() - 600))  # after the indexed one
+    with Database(live_db) as db:
+        assert db.conn is not None
+        pages = db.conn.execute("PRAGMA page_count").fetchone()[0]
+
+    def index_tree_on_a_full_disk(db: Database, *args: Any, **kwargs: Any) -> IndexReport:
+        # Past this size SQLite fails writes with SQLITE_FULL, as on a full disk.
+        assert db.conn is not None
+        db.conn.execute(f"PRAGMA max_page_count = {pages + 2}")
+        return index_tree(db, *args, **kwargs)
+
+    monkeypatch.setattr("convo.cli.index_tree", index_tree_on_a_full_disk)
+    assert main(["index", "--projects-dir", str(root), "--json"]) == 1
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert message.startswith("Stopped indexing at transcript 2 of 3 on a storage error")
+    assert "database or disk is full" in message
+    assert "disk may be full" in message
+
+    assert main(["index", "--projects-dir", str(root)]) == 1
+    captured = capsys.readouterr()
+    assert "Stopped indexing at transcript 2 of 3" in captured.err
+    assert "FAILED" not in captured.out
+
+    with Database(live_db) as db:
+        assert db.conn is not None
+        assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.conn.execute("SELECT count(*) FROM source_files").fetchone()[0] == 1
+    monkeypatch.setattr("convo.cli.index_tree", index_tree)
+    assert main(["index", "--projects-dir", str(root), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["index"]["files_indexed"] == 2

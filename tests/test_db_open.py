@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import functools
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
 
 from convo import db as _db_module
-from convo.db import Database
+from convo.db import SCHEMA_VERSION, Database
+from tests.perf._synth import write_transcript
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 _BOOM = "boom"
+_UNUSABLE = "not a usable SQLite file"
 
 
 def test_open_raises_when_sqlite_too_old(
@@ -90,3 +98,129 @@ def test_context_manager_normal_exit(db_path: Path) -> None:
         assert opened is db
         assert db.conn is not None
     assert db.conn is None
+
+
+# --- a brand-new DB opened by two processes at once ---------------------------
+
+
+def test_open_waits_while_another_opener_gives_a_new_db_its_schema(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A read command or `backup` takes no writer lock. On a DB that didn't
+    # exist yet, it used to build the schema at the same time as `convo index`,
+    # and whichever was second failed with "table source_files already exists".
+    # Here the first opener stops just before applying the migrations.
+    real_discover = _db_module._discover_migrations
+    paused = threading.Event()
+    resume = threading.Event()
+
+    def discover_pausing_the_first_opener(pkg_root: Path | None = None):
+        found = real_discover(pkg_root)
+        if threading.current_thread().name == "first" and not paused.is_set():
+            paused.set()
+            resume.wait(timeout=30)
+        return found
+
+    monkeypatch.setattr(_db_module, "_discover_migrations", discover_pausing_the_first_opener)
+    errors: list[BaseException] = []
+    versions: dict[str, int] = {}
+
+    def open_db() -> None:
+        try:
+            with Database(db_path, migrate=False) as db:
+                versions[threading.current_thread().name] = db.schema_version()
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertions below
+            errors.append(exc)
+
+    first = threading.Thread(target=open_db, name="first")
+    second = threading.Thread(target=open_db, name="second")
+    first.start()
+    assert paused.wait(timeout=30)
+    second.start()
+    second.join(timeout=1.0)
+    second_waited = second.is_alive()
+    resume.set()
+    first.join(timeout=30)
+    second.join(timeout=30)
+
+    assert errors == []
+    assert versions == {"first": SCHEMA_VERSION, "second": SCHEMA_VERSION}
+    assert second_waited
+
+
+def test_a_reader_and_index_started_together_on_a_missing_db_both_succeed(
+    tmp_path: Path,
+) -> None:
+    projects = tmp_path / "projects"
+    session_ids = [f"5e551011-0000-4000-8000-00000000010{n}" for n in range(3)]
+    for sid in session_ids:
+        write_transcript(projects / "-synthetic" / f"{sid}.jsonl", sid, start=0, count=8)
+    env = {**os.environ, "HOME": str(tmp_path), "CLAUDE_PROJECTS_DIR": str(projects)}
+    # Without the init lock most runs failed; a few rounds make a miss unlikely.
+    for trial in range(4):
+        cmd = [sys.executable, "-m", "convo", "--db", str(tmp_path / f"t{trial}" / "convo.db")]
+        procs = [
+            subprocess.Popen(  # noqa: S603 - sys.executable + literal args, no shell
+                [*cmd, *args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            for args in (["index", "--json"], ["sessions", "--json"])
+        ]
+        (index_out, index_err), (reader_out, reader_err) = (
+            p.communicate(timeout=120) for p in procs
+        )
+        assert procs[0].returncode == 0, index_out + index_err
+        assert procs[1].returncode == 0, reader_out + reader_err
+        assert json.loads(index_out)["index"]["files_indexed"] == len(session_ids)
+
+
+# --- open errors name the actual problem --------------------------------------
+
+
+def test_open_says_a_locked_db_is_locked(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Database(db_path).open().close()
+    holder = sqlite3.connect(db_path)
+    holder.execute("PRAGMA locking_mode = EXCLUSIVE")
+    holder.execute("BEGIN EXCLUSIVE")
+    holder.execute("UPDATE source_files SET message_count = message_count")
+    # Fail fast instead of after sqlite3's default 5 s busy wait.
+    monkeypatch.setattr(sqlite3, "connect", functools.partial(sqlite3.connect, timeout=0.1))
+    try:
+        with pytest.raises(RuntimeError, match="is locked by another process") as excinfo:
+            Database(db_path, migrate=False).open()
+    finally:
+        holder.rollback()
+        holder.close()
+    assert _UNUSABLE not in str(excinfo.value)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="POSIX directory modes, which root ignores",
+)
+def test_open_says_a_read_only_directory_is_a_permission_problem(tmp_path: Path) -> None:
+    db_dir = tmp_path / "db"
+    db_path = db_dir / "convo.db"
+    Database(db_path).open().close()
+    db_dir.chmod(0o555)
+    try:
+        with pytest.raises(RuntimeError, match="Can't write to the DB") as excinfo:
+            Database(db_path, migrate=False).open()
+    finally:
+        db_dir.chmod(0o700)
+    assert _UNUSABLE not in str(excinfo.value)
+    with Database(db_path, migrate=False) as db:
+        assert db.schema_version() == SCHEMA_VERSION
+
+
+def test_open_still_calls_a_non_sqlite_file_unusable(db_path: Path) -> None:
+    db_path.write_bytes(b"not a database, just text " * 40)
+    with pytest.raises(RuntimeError, match=_UNUSABLE):
+        Database(db_path, migrate=False).open()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import io
 import json
 import os
 import sqlite3
@@ -903,8 +904,19 @@ def _add_include_subagents_arg(parser: argparse.ArgumentParser, help_text: str) 
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def _escape_unencodable_output() -> None:
+    """Print what stdout's encoding can't hold as escapes instead of failing.
 
+    Before Python 3.15, stdout uses the locale's encoding, so transcript text
+    in another script raised UnicodeEncodeError under a Latin-1 or Shift JIS
+    locale and the command exited 1 partway through. stderr already escapes.
+    """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
+def main(argv: list[str] | None = None) -> int:
+    _escape_unencodable_output()
     precheck_argv(sys.argv[1:] if argv is None else argv)
     parser = _build_parser()
     args = parser.parse_args(argv)

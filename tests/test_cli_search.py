@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -10,6 +12,7 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
+from tests._seed import seed_full_chain
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -578,3 +581,23 @@ def test_search_json_keeps_terminal_escapes_raw(
     (hit,) = json.loads(out)["search"]["hits"]
     assert hit["excerpt"] == f"[kafka] {_ESCAPES} done"
     assert hit["indices"] == [[1, 6]]
+
+
+def test_search_prose_escapes_what_a_latin_1_stdout_cannot_encode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Before Python 3.15 stdout uses the locale's encoding; under a Latin-1
+    # locale, CJK text in a hit made the command fail with exit 1.
+    live = tmp_path / "convo.db"
+    with Database(live) as db:
+        seed_full_chain(db, message_content="zqlocale café 日本語 done")
+    raw = io.BytesIO()
+    latin_1 = io.TextIOWrapper(raw, encoding="latin-1", errors="strict", newline="\n")
+    monkeypatch.setattr(sys, "stdout", latin_1)
+
+    assert main(["--db", str(live), "search", "zqlocale"]) == 0
+    latin_1.flush()
+    out = raw.getvalue()
+    assert "café".encode("latin-1") in out
+    assert b"\\u65e5\\u672c\\u8a9e done" in out

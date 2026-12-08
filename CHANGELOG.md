@@ -208,6 +208,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
   message. Before, `--limit -1` listed every session, `--limit 0` listed none,
   and a bad `--since` exited 1.
+- A read command or `convo backup` that starts at the same moment as
+  `convo index` on a DB that doesn't exist yet no longer races it to create
+  the schema. Before, either could fail with errors such as "table
+  source_files already exists" or "database is locked", and the index run then
+  recorded nothing. Creating and initializing a DB now takes a short lock,
+  `<db>.init.lock`, held for milliseconds.
+- `convo backup` (and every command that takes a snapshot) removes the hidden
+  `.convo-backup-*` directories that killed backups left beside their
+  destination, each holding a full or partial copy of the DB. Before, nothing
+  removed them. It removes only real directories with exactly that name
+  pattern, owned by you, whose backup is no longer running, and never follows
+  a symlink. A running backup holds a lock on `owner.lock` in its directory.
+- When the DB can't be opened because another process holds it locked, or
+  because SQLite can't write to it or its directory, the error says so. Before,
+  both said the DB "is not a usable SQLite file", though the file was fine.
+- `convo index` stops at the first storage error (a full disk, a file-size
+  limit) and exits 1 with a message that names the likely cause and the
+  transcript it stopped at. Before, it tried every remaining file, reported a
+  bare "disk I/O error" for each, and exited 0 if any file got in. Files
+  indexed before the error stay indexed.
+- The plugin hooks run when `~/.claude` is missing, creating it for their
+  error log, and when `HOME` is unset, dropping their error output. Before,
+  the shell could not open the error log there, so it skipped `convo` and
+  nothing was indexed or logged.
+- Prose output no longer fails partway with "codec can't encode characters"
+  under a locale whose encoding lacks some transcript text (Latin-1 or
+  Shift JIS) on Python before 3.15. Such characters print as `\uXXXX`
+  escapes. JSON output was not affected.
 
 ### Removed
 

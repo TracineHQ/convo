@@ -32,6 +32,15 @@ if TYPE_CHECKING:
 
 _ERR_DB_NOT_OPEN = "Database is not open"
 _ERR_BAD_SESSION_ID = "invalid session id {session_id!r}: expected letters, digits, '.', '_', '-'"
+_ERR_STORAGE = (
+    "Stopped indexing at transcript {n} of {total} on a storage error for the DB at {db}: "
+    "{reason}. The disk may be full, or a file-size limit reached. Transcripts indexed "
+    "before it are kept; free some space and run `convo index` again."
+)
+# SQLite's primary result codes for a full disk (FULL) and for a read or write
+# the OS refused (IOERR, which a file-size limit gives). Every later file
+# would fail the same way, so indexing stops at the first one.
+_STORAGE_ERROR_CODES = frozenset({sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR})
 # Session ids are file stems (UUIDs in practice). The allow-list keeps them
 # free of path separators and glob metacharacters.
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -62,6 +71,15 @@ _SESSION_OWNER = "SELECT source_file_id FROM sessions WHERE id = ?"
 # Column offsets in a mapper "messages" row (see INSERT_SQL["messages"]).
 _MSG_SESSION_COL = 1
 _MSG_SEQ_COL = 4
+
+
+class IndexStorageError(RuntimeError):
+    """Indexing stopped because the DB's storage failed (a full disk, a file-size limit)."""
+
+
+def _is_storage_error(exc: sqlite3.DatabaseError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    return code in _STORAGE_ERROR_CODES
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,8 +440,10 @@ def _persist_or_rollback(
         conn.commit()
     except sqlite3.DatabaseError as exc:
         # Containment: a per-file DB error (FK / UNIQUE / etc.) must not abort
-        # the whole tree run.
+        # the whole tree run. A storage error does: `index_tree` stops on it.
         conn.rollback()
+        if _is_storage_error(exc):
+            raise
         return IndexResult(
             path=path,
             source_file_id=None,
@@ -563,6 +583,10 @@ def index_tree(  # noqa: PLR0913
     reporting. `files` replaces the walk with an already-discovered list (see
     `discover_transcripts`), so a caller that needs the total up front walks
     the tree only once.
+
+    A storage error (a full disk, a file-size limit) raises `IndexStorageError`
+    instead of failing every remaining file the same way. Each file is its own
+    transaction, so the files indexed before it stay indexed.
     """
     if db.conn is None:
         raise RuntimeError(_ERR_DB_NOT_OPEN)
@@ -572,11 +596,18 @@ def index_tree(  # noqa: PLR0913
     acc = _TreeAccumulator()
 
     start_ns = time.monotonic_ns()
-    for path in files:
+    for n, path in enumerate(files, start=1):
         if dry_run:
             result = _classify_dry_run(db.conn, path, full=full)
         else:
-            result = index_file(db, path, force=full)
+            try:
+                result = index_file(db, path, force=full)
+            except sqlite3.DatabaseError as exc:
+                if not _is_storage_error(exc):
+                    raise
+                raise IndexStorageError(
+                    _ERR_STORAGE.format(n=n, total=len(files), db=db.path, reason=exc),
+                ) from exc
         _accumulate(acc, result)
         if on_file is not None:
             on_file(result)

@@ -73,10 +73,11 @@ If another convo writer is already running, one background run waits for it
 (up to an hour) and then indexes every transcript, so sessions that end in
 the meantime still get indexed; their own runs see it waiting and exit.
 After an upgrade that adds a migration, the next background run applies it
-before indexing; read commands never migrate, and on a DB too old to read
-they ask you to run `convo migrate`. Upgrade the CLI along with the plugin:
-with an older CLI the `SessionEnd` hook falls back to an in-hook
-`convo index`. No-ops gracefully if `convo` isn't on `PATH`.
+before indexing; read commands never migrate (on a brand-new DB they create
+its schema), and on a DB too old to read they ask you to run `convo migrate`.
+Upgrade the CLI along with the plugin: with an older CLI the `SessionEnd` hook
+falls back to an in-hook `convo index`. No-ops gracefully if `convo` isn't on
+`PATH`.
 
 A session that runs for days never reaches `SessionEnd`, so a `PreCompact`
 hook runs `convo hook pre-compact` as well. Just before Claude Code compacts

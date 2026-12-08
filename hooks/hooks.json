@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "umask 077; command -v convo >/dev/null 2>&1 && { convo hook session-end || { [ $? -eq 2 ] && convo index; }; } >/dev/null 2>\"$HOME/.claude/convo-hook-errors.log\"; true"
+            "command": "umask 077; command -v convo >/dev/null 2>&1 || exit 0; log=/dev/null; d=\"${HOME:+$HOME/.claude}\"; if [ -n \"$d\" ] && mkdir -p \"$d\" 2>/dev/null && { true >>\"$d/convo-hook-errors.log\"; } 2>/dev/null; then log=\"$d/convo-hook-errors.log\"; fi; { convo hook session-end || { [ $? -eq 2 ] && convo index; }; } >/dev/null 2>\"$log\"; true"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "umask 077; command -v convo >/dev/null 2>&1 && convo hook pre-compact >/dev/null 2>>\"$HOME/.claude/convo-hook-errors.log\"; true"
+            "command": "umask 077; command -v convo >/dev/null 2>&1 || exit 0; log=/dev/null; d=\"${HOME:+$HOME/.claude}\"; if [ -n \"$d\" ] && mkdir -p \"$d\" 2>/dev/null && { true >>\"$d/convo-hook-errors.log\"; } 2>/dev/null; then log=\"$d/convo-hook-errors.log\"; fi; convo hook pre-compact >/dev/null 2>>\"$log\"; true"
           }
         ]
       }

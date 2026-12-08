@@ -664,7 +664,9 @@ def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> It
     run the threshold is about 400 MB of WAL instead, so a large first index
     still checkpoints, just far less often; readers keep working. A passive
     checkpoint at the end never waits on a reader, and closing the last
-    connection folds in whatever it leaves.
+    connection folds in whatever it leaves. A run that stops on an error,
+    such as a full disk, skips that checkpoint, so its own write can't
+    replace the error the run stopped on.
     """
     if not enabled:
         yield
@@ -675,8 +677,8 @@ def _fewer_checkpoints(conn: Any, acc: _TreeAccumulator, *, enabled: bool) -> It
         yield
     finally:
         conn.execute(f"PRAGMA wal_autocheckpoint = {previous}")
-        if acc.indexed:
-            conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+    if acc.indexed:
+        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
 
 
 def index_tree(  # noqa: PLR0913

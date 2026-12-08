@@ -490,6 +490,43 @@ def test_small_index_run_checkpoints_only_at_the_end(db: Database, tmp_path: Pat
     assert db.conn.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10
 
 
+class _RecordingConn:
+    """Stands in for the connection so a test can see which pragmas a run sends."""
+
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+
+    def execute(self, sql: str) -> _RecordingConn:
+        self.sql.append(sql)
+        return self
+
+    def fetchone(self) -> tuple[int]:
+        return (1000,)
+
+
+def test_a_finished_run_checkpoints_once_at_the_end() -> None:
+    conn = _RecordingConn()
+    acc = orchestrator._TreeAccumulator(indexed=1)
+    with orchestrator._fewer_checkpoints(conn, acc, enabled=True):
+        pass
+    assert conn.sql[-2:] == ["PRAGMA wal_autocheckpoint = 1000", "PRAGMA wal_checkpoint(PASSIVE)"]
+
+
+def test_a_run_that_stops_on_an_error_skips_the_end_checkpoint() -> None:
+    # On a full disk the checkpoint's own write would fail too, and its error
+    # would replace the one the run stopped on.
+    conn = _RecordingConn()
+    acc = orchestrator._TreeAccumulator(indexed=1)
+    stopped = orchestrator.IndexStorageError("disk full")
+    with (
+        pytest.raises(orchestrator.IndexStorageError, match="disk full"),
+        orchestrator._fewer_checkpoints(conn, acc, enabled=True),
+    ):
+        raise stopped
+    assert conn.sql[-1] == "PRAGMA wal_autocheckpoint = 1000"
+    assert not [sql for sql in conn.sql if "wal_checkpoint(" in sql]
+
+
 def test_index_tree_raises_when_db_not_open(tmp_path: Path) -> None:
     db = Database(tmp_path / "x.db")
     with pytest.raises(RuntimeError, match="not open"):

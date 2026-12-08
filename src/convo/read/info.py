@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from convo.db import resolve_snapshot_dir
 from convo.read.filters import top_level_sessions
-from convo.read.snapshots import SNAPSHOT_GLOB
+from convo.read.snapshots import list_snapshots
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -88,16 +88,9 @@ def _top_projects(db: Database, *, limit: int = 5) -> list[ProjectCount]:
 
 
 def _snapshot_stats(snapshot_dir: Path) -> tuple[int, int]:
-    if not snapshot_dir.exists() or not snapshot_dir.is_dir():
-        return (0, 0)
-    count = 0
-    total = 0
-    for entry in snapshot_dir.glob(SNAPSHOT_GLOB):
-        if not entry.is_file():
-            continue
-        count += 1
-        total += entry.stat().st_size
-    return (count, total)
+    # The files `convo snapshots` lists, so the two commands agree.
+    snapshots = list_snapshots(snapshot_dir)
+    return (len(snapshots), sum(s.size_bytes for s in snapshots))
 
 
 def gather_info(db: Database) -> InfoReport:

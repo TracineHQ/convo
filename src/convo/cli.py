@@ -970,7 +970,7 @@ def _backup_command(args: argparse.Namespace, db_path: Path) -> int:
     if args.as_json:
         print(json.dumps(_build_backup_envelope(snapshot_path)))
     elif args.auto:
-        print(f"snapshot written: {snapshot_path}")
+        _print_escaped(f"snapshot written: {snapshot_path}")
     else:
         print(f"backed up to {snapshot_path}")
     return 0
@@ -1057,7 +1057,7 @@ def _snapshot_to_dict(s: SnapshotInfo) -> dict[str, object]:
 
 
 def _print_snapshots(snapshot_dir: Path, snapshots: list[SnapshotInfo]) -> None:
-    print(f"snapshot_dir  {snapshot_dir}")
+    _print_escaped(f"snapshot_dir  {snapshot_dir}")
     print()
     if not snapshots:
         print("(no snapshots)")
@@ -1491,7 +1491,7 @@ def _print_info(report: InfoReport) -> None:
 
     print()
     print("snapshots:")
-    print(f"  dir          {report.snapshot_dir_path}")
+    _print_escaped(f"  dir          {report.snapshot_dir_path}")
     print(f"  count        {report.snapshot_count}")
     print(f"  total_bytes  {_format_bytes(report.snapshot_total_bytes)}")
 

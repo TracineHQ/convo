@@ -8,7 +8,7 @@ repos:
         args: ["--baseline", ".secrets.baseline"]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: check-toml
       - id: check-yaml
@@ -20,19 +20,22 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+  - repo: local
     hooks:
       # Whole-tree, every commit. Even when no Python files are staged, latent
       # drift in untouched files (a deleted helper that another file still
       # imports, an unused symbol that vulture should catch) gets surfaced now
-      # rather than in CI.
-      - id: ruff
-        args: [--fix, .]
+      # rather than in CI. Run via `uv run` so the ruff version comes from uv.lock.
+      - id: ruff-check
+        name: ruff check (whole-tree, autofix)
+        entry: uv run ruff check --fix .
+        language: system
         pass_filenames: false
         always_run: true
       - id: ruff-format
-        args: [.]
+        name: ruff format (whole-tree)
+        entry: uv run ruff format .
+        language: system
         pass_filenames: false
         always_run: true
 
@@ -89,8 +92,8 @@ repos:
     rev: v1.159.0
     hooks:
       - id: semgrep
-        # Local rules only; report-only on warnings (don't block commit).
-        # ERROR-severity rules (like bare-except) still fail with --error.
+        # Local rules only. Any finding fails the hook (--error), whatever its
+        # severity. With no .semgrepignore, semgrep skips tests/ by default.
         args: ["--config=.semgrep/", "--error", "--quiet", "--metrics=off"]
         pass_filenames: false
         always_run: true

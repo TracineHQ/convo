@@ -721,7 +721,8 @@ command line. A prefix counts too: `--j` or longer for `--json`, and `--f`
 or longer for `--format`, such as `--js`, `--f json` or `--forma=json`.
 This holds on every command, so `--f json` also gets the envelope where
 argparse rejects `--f` as ambiguous (`search`, `inspect`) or reads it as
-`--full` (`index`, `index-guard`). `message` is argparse's message, such as `argument --since: invalid --since span: '7x' (...)`, or
+`--full` (`index`, `index-guard`). `message` is argparse's message, such as
+`argument --since: invalid --since span: '7x' (...)`, or
 convo's `unknown flag ...` hint for a grep-style or invented flag. A
 `--json` or `--format` after a bare `--` does not count. Without one of those
 flags, nothing goes to stdout and the exit code is 2: argparse prints its

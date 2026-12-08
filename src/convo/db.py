@@ -11,10 +11,12 @@ import stat
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
+
+from convo.read.snapshots import list_snapshots
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -225,6 +227,22 @@ def _remove_stale_staging(staging: Path) -> None:
     staging.unlink()
 
 
+def _next_snapshot_time(target_dir: Path) -> datetime:
+    """The time to name the next snapshot in `target_dir` after.
+
+    Snapshots are ordered by the time in their names, and `restore --latest`
+    takes the first. Named from the clock alone, a snapshot written while the
+    clock ran fast stays first until real time passes it, and `restore
+    --latest` restores it over every later one. So when the clock is behind
+    the newest name, the new snapshot is named just after that name instead.
+    """
+    now = datetime.now(UTC)
+    newest = max((s.timestamp_utc for s in list_snapshots(target_dir)), default=None)
+    if newest is not None and newest >= now:
+        return newest + timedelta(microseconds=1)
+    return now
+
+
 def _make_private_dirs(path: Path) -> None:
     """Create `path` and its missing parents owner-only (0o700).
 
@@ -427,7 +445,7 @@ class Database:
     def backup_snapshot(self, snapshot_dir: Path | str | None = None) -> Path:
         target_dir = resolve_snapshot_dir(snapshot_dir, self.path)
         _make_private_dirs(target_dir)
-        timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+        timestamp = _next_snapshot_time(target_dir).strftime("%Y%m%d-%H%M%S-%f")
         dest = target_dir / f"convo-{timestamp}.db"
         self.backup(dest)
         return dest

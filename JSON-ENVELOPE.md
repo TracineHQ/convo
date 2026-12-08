@@ -497,7 +497,8 @@ only with `--include-sdk`. Subagent sessions (ids shaped
 }
 ```
 
-Entries ordered newest-first.
+Entries ordered newest-first. `age_human` is `"in the future"` when the
+name is later than the current time, which means a clock was wrong.
 
 ---
 

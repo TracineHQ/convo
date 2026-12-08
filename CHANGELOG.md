@@ -208,6 +208,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit` below 1 and a `--since` it cannot parse exit 2 with the same
   message. Before, `--limit -1` listed every session, `--limit 0` listed none,
   and a bad `--since` exited 1.
+- `convo restore --latest` restores the snapshot written last. A snapshot
+  named while the clock ran fast used to stay first, and `convo snapshots`
+  showed it as `0s ago`; now a later snapshot is named after it, the listing
+  says `in the future`, and `restore --latest` warns when it picks one.
 
 ### Removed
 

@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -1014,6 +1014,14 @@ def _resolve_restore_src(args: argparse.Namespace, db_path: Path) -> Path:
         if not snapshots:
             msg = f"no snapshots in {snapshot_dir}"
             raise RuntimeError(msg)
+        if snapshots[0].timestamp_utc > datetime.now(UTC):
+            # Named later than now, so a clock was wrong when it or a later
+            # snapshot was written, and the name order may not be write order.
+            print(
+                f"convo: warning: {snapshots[0].path.name} is named later than the current "
+                "time; check `convo snapshots` if it is not the one you expect",
+                file=sys.stderr,
+            )
         return snapshots[0].path
     # argparse's mutually-exclusive group with required=True guarantees
     # `args.src` is set when `--latest` is not.

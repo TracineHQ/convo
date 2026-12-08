@@ -106,8 +106,9 @@ def test_format_age_weeks() -> None:
     assert _format_age(timedelta(days=365)) == "52w ago"
 
 
-def test_format_age_negative_clock_skew_clamps_to_zero() -> None:
-    assert _format_age(timedelta(seconds=-5)) == "0s ago"
+def test_format_age_negative_clock_skew_reads_in_the_future() -> None:
+    assert _format_age(timedelta(seconds=-5)) == "in the future"
+    assert _format_age(timedelta(days=-365)) == "in the future"
 
 
 def test_list_snapshots_timestamp_utc_parsed_from_filename(tmp_path: Path) -> None:

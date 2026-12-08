@@ -812,3 +812,33 @@ def test_inspect_json_keeps_terminal_escapes_raw(capsys: pytest.CaptureFixture[s
     (message,) = block["messages"]
     assert message["content"] == "hi \x1b]0;pwned\x07 there"
     assert message["tool_calls"][0]["input_json"] == '{"command": "printf \x1b[2J"}'
+
+
+def test_inspect_opens_an_indexed_session_whose_id_has_uppercase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`inspect` opens what `search --session` finds, whatever the id's case."""
+    monkeypatch.setenv("CONVO_DB", str(tmp_path / "convo.db"))
+    projects = tmp_path / "projects"
+    transcript = projects / "-work-foo" / "MixedCase.jsonl"
+    transcript.parent.mkdir(parents=True)
+    record = {
+        "type": "user",
+        "uuid": "u-1",
+        "sessionId": "MixedCase",
+        "timestamp": "2026-04-01T10:00:00Z",
+        "cwd": "/work/foo",
+        "message": {"content": "kafka lag"},
+    }
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert main(["index", "--projects-dir", str(projects), "--json"]) == 0
+    capsys.readouterr()
+
+    assert main(["search", "kafka", "--session", "MixedCase", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["search"]["total"] == 1
+    for typed in ("MixedCase", "Mixed", "mixedcase"):
+        assert main(["inspect", typed, "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["inspect"]["session"]["id"] == "MixedCase"

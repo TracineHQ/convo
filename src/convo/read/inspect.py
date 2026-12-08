@@ -117,25 +117,29 @@ def message_window(
 def resolve_session_id(db: Database, prefix: str) -> str:
     """Resolve `prefix` to an exact session id.
 
-    - Exact match wins immediately.
-    - Otherwise treat `prefix` as a starts-with prefix.
+    - Exact match wins immediately, as typed or lowercased.
+    - Otherwise treat `prefix` as a starts-with prefix, ignoring ASCII case.
     - Zero matches → `RuntimeError("no session matches <prefix>")`.
     - One match → that id.
     - More than one → `RuntimeError("...ambiguous...candidates: a, b, c")`.
     """
-    # Session ids are stored lowercase; normalize so GLOB (case-sensitive) matches.
+    # Session ids keep the case of the transcript's file name. Claude Code's
+    # are lowercase UUIDs, but `search --session` matches any case, so inspect
+    # must open the same sessions.
     needle = prefix.lower()
     ro = open_ro(db.path)
     try:
         # Exact match short-circuit.
-        row = ro.execute("SELECT id FROM sessions WHERE id = ?", (needle,)).fetchone()
-        if row is not None:
-            return str(row[0])
+        for exact in dict.fromkeys((prefix, needle)):
+            row = ro.execute("SELECT id FROM sessions WHERE id = ?", (exact,)).fetchone()
+            if row is not None:
+                return str(row[0])
 
         # GLOB avoids LIKE's `_`/`%` wildcard meaning; only `*` and `?` are special,
-        # neither of which can appear in a hex UUID prefix.
+        # neither of which can appear in a hex UUID prefix. SQLite's lower() folds
+        # ASCII letters only, which covers session ids in practice.
         rows = ro.execute(
-            "SELECT id FROM sessions WHERE id GLOB ? || '*' LIMIT ?",
+            "SELECT id FROM sessions WHERE lower(id) GLOB ? || '*' LIMIT ?",
             (needle, _RESOLVE_LIMIT + 1),
         ).fetchall()
     finally:

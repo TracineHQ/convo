@@ -218,6 +218,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Messages whose `uuid` is null each get their own id. All of them used to
   become `None`, so only the first was stored. `index` `rows_inserted` and
   `stats files` message counts now count the rows actually written.
+- `convo inspect` opens a session whose id has uppercase letters, as
+  `search --session` does. It lowercased what you typed, so even the exact id
+  missed; now an exact id matches as typed and a prefix ignores case.
 
 ### Removed
 

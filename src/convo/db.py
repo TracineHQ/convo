@@ -394,6 +394,12 @@ class Database:
         None if it is held. Without it a brand-new DB is refused, not built.
         """
         if not self.path.exists():
+            # Refuse before creating anything: openers that can't take the lock
+            # would race each other to create the file, and leave it behind.
+            if lock_error is not None:
+                raise RuntimeError(
+                    _ERR_INIT_LOCK.format(lock=lock_path, path=self.path, reason=lock_error),
+                )
             # Pre-create with 0o600 to avoid the TOCTOU window where sqlite
             # would otherwise create the file at the process umask (often 0o644)
             # before we could chmod it. Atomic perms-on-create.

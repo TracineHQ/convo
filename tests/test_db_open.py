@@ -212,12 +212,16 @@ def test_openers_refuse_a_new_db_whose_init_lock_cant_be_taken(tmp_path: Path) -
             for _ in range(2)
         ]
         results = [p.communicate(timeout=120) for p in procs]
+        refused_db_left = db_path.exists()
     finally:
         lock.chmod(0o600)
     for proc, (out, err) in zip(procs, results, strict=True):
         assert proc.returncode == 1, out + err
         assert f"Can't take {lock} to create the schema of a new DB" in err
         assert "already exists" not in err
+        assert "File exists" not in err
+    # A refused open creates nothing, so the next opener builds the DB whole.
+    assert not refused_db_left
     with Database(db_path, migrate=False) as db:
         assert db.schema_version() == SCHEMA_VERSION
 

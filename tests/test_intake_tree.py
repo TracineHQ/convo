@@ -429,7 +429,7 @@ class _StatWithInode:
 @pytest.mark.parametrize(
     "ino",
     [
-        # A file id CPython reported for a file on a Windows ReFS Dev Drive.
+        # A file id CPython reported for a directory on a Windows ReFS Dev Drive.
         pytest.param(887_860_239_011_714_428_829_696, id="refs_file_id"),
         pytest.param(2**64 + 5, id="past_64_bits"),
     ],

@@ -10,7 +10,7 @@ import pytest
 
 from convo.cli import main
 from convo.db import Database
-from tests._seed import seed_message, seed_source_file
+from tests._seed import ESC_COMMAND, seed_escaped_command, seed_message, seed_source_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,3 +175,35 @@ def test_summary_ambiguous_project_returns_error(seeded_db_path: str) -> None:
     )
     assert proc.returncode != 0
     assert "ambiguous" in (proc.stdout + proc.stderr).lower()
+
+
+def test_summary_prose_shows_terminal_escapes_as_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "build \\x1b]0;pwned\\x07\\x1b[2J now" in out
+
+
+def test_summary_json_keeps_terminal_escapes_raw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    seed_escaped_command(live)
+
+    assert main(["summary", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out  # json.dumps escapes it as \u001b
+    commands = json.loads(out)["summary"]["commands"]
+    assert commands["top_commands"] == [{"command": ESC_COMMAND, "count": 1}]

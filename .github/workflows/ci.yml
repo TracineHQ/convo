@@ -36,7 +36,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
@@ -45,7 +45,7 @@ jobs:
         run: python3 scripts/validate_plugin_manifest.py
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
-          node-version: '20'
+          node-version: '24'
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code  # zizmor: ignore[adhoc-packages] tests against the latest CLI on purpose
       - name: Validate plugin (claude CLI, walks command frontmatter)
@@ -67,7 +67,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run vulture
         run: uv run vulture
 
@@ -87,7 +87,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Mypy
         run: uv run mypy .
 
@@ -113,7 +113,7 @@ jobs:
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python }}
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run tests with coverage
         run: uv run pytest --cov --cov-report=term-missing
 
@@ -139,8 +139,16 @@ jobs:
       - name: Verify migrations are bundled in the wheel
         run: |
           set -eu
-          unzip -l dist/*.whl | grep -F 'convo/migrations/0001_init.sql' \
-            || { echo "ERROR: 0001_init.sql missing from built wheel"; exit 1; }
+          listing=$(unzip -Z1 dist/*.whl)
+          missing=0
+          for sql in src/convo/migrations/*.sql; do
+            name=$(basename "$sql")
+            if ! grep -qxF "convo/migrations/$name" <<<"$listing"; then
+              echo "ERROR: $name missing from built wheel"
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Upload built distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -244,7 +252,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dev deps
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run detect-secrets via pre-commit
         run: uv run pre-commit run detect-secrets --all-files
 
@@ -333,3 +341,44 @@ jobs:
         run: |
           set -eu
           "$ACTIONLINT_BIN" -color
+
+  semgrep:
+    name: Semgrep (local rules)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install dev deps
+        run: uv sync --locked --extra dev
+      - name: Run semgrep via pre-commit
+        # The semgrep version comes only from the rev in .pre-commit-config.yaml.
+        run: uv run pre-commit run semgrep --all-files
+
+  # One check that stands for the whole workflow. It needs every job above and passes only
+  # when each succeeded: GitHub reports a job skipped by a condition as "Success" to branch
+  # protection, and no job here has a job-level condition, so a skip means it did not run.
+  ci-ok:
+    if: always()
+    needs: [lint, vulture, typecheck, test, build, smoke, detect-secrets, bandit, pip-audit, workflows-lint, actionlint, semgrep]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(printf '%s' "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')
+          if [ -n "$bad" ]; then
+            echo "::error::did not succeed: $bad"
+            exit 1
+          fi

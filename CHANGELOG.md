@@ -90,12 +90,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`stats tools`, `convo tools`, and those lines of `summary` and `diff`).
   `stats hooks` reads the guard log, not sessions, so the flag does nothing
   there. `convo info` `row_counts` stay the raw table counts.
+- CI and the release build check that every migration is in the built wheel,
+  not only the first. One `ci-ok` check stands for the whole CI workflow.
+  Every `uv sync` in CI and the release uses `--locked`, CI runs on Node 24,
+  and the pre-commit ruff hooks take ruff's version from `uv.lock`. The
+  `just ci` recipe is gone; `just check` runs its checks and vulture.
 - CI runs macOS once per push to main, in its own workflow, instead of on every
   pull request. A starved macOS runner no longer holds up a merge. Windows
   stays on pull requests, and the release smoke keeps one macOS cell.
+- Every release job after the build downloads the build's artifact by its ID,
+  so a later job cannot replace the files that get published.
 
 ### Fixed
 
+- The GitHub release job no longer runs when the prerelease check fails.
+  Before, it could create a release marked stable with nothing uploaded to
+  PyPI behind it.
 - `convo search` reads each hit's `position` from `message_positions` instead
   of numbering every message in each hit's session on every query. A search
   with hits in a 32k-message session drops from about 120 ms to 7 to 10 ms
@@ -134,6 +144,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example uses `--format json`.
 - `LICENSE` is the official Apache 2.0 text again. Sections 6 and 9 had been
   reworded.
+- `convo index` reads at most 64 MiB of a transcript line. A longer line fails
+  its file the way a malformed line does (an error naming the line number,
+  nothing from that file written) instead of being read whole. Prose output of
+  `convo search`, `convo inspect` (with or without `--timeline`), the first
+  user messages in `convo stats commands` and `convo summary`, and the name
+  column of `convo diff` (first user messages, tool and model names) shows
+  control characters from transcripts as visible escapes (ESC prints as
+  `\x1b`), so the transcript text they print can't send escape sequences to
+  the terminal. Tab and newline are kept, search hits keep their `[match]`
+  brackets, and JSON output is unchanged.
 - A snapshot is written in a private (`0700`) temporary directory beside its
   destination, made `0600`, then hard-linked into place (moved, on a
   filesystem without hard links), instead of written at its final path at the

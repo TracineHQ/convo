@@ -747,3 +747,68 @@ def test_inspect_timeline_json_keeps_newlines(
     # Prose still renders each event on one line.
     assert main(["inspect", _MANY_SID, "--timeline"]) == 0
     assert "line one line two" in capsys.readouterr().out
+
+
+_ESC_SID = "e5ce0000-1111-2222-3333-444455556666"
+
+
+@pytest.fixture
+def with_escapes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    live = tmp_path / "convo.db"
+    monkeypatch.setenv("CONVO_DB", str(live))
+    with Database(live) as db:
+        assert db.conn is not None
+        db.conn.execute(
+            "INSERT INTO source_files(id, path, size, mtime_ns, last_indexed_at) "
+            "VALUES (1, '/data/esc.jsonl', 0, 0, '2026-04-29T00:00:00Z')",
+        )
+        db.conn.execute(
+            "INSERT INTO sessions(id, source_file_id, project_path, started_at, ended_at, "
+            "git_branch) VALUES (?, 1, '/work/esc', '2026-04-01T10:00:00Z', "
+            "'2026-04-01T10:01:00Z', ?)",
+            (_ESC_SID, "main\x1b[8m"),
+        )
+        db.conn.execute(
+            "INSERT INTO messages(id, session_id, role, seq, timestamp, content, raw_json) "
+            "VALUES ('m1', ?, 'assistant', 0, '2026-04-01T10:00:00Z', ?, '{}')",
+            (_ESC_SID, "hi \x1b]0;pwned\x07 there"),
+        )
+        db.conn.execute(
+            "INSERT INTO tool_calls(id, message_id, session_id, seq, name, input_json, "
+            "started_at) VALUES ('tc1', 'm1', ?, 0, 'Bash', ?, '2026-04-01T10:00:01Z')",
+            (_ESC_SID, '{"command": "printf \x1b[2J"}'),
+        )
+        db.conn.commit()
+    return live
+
+
+@pytest.mark.usefixtures("with_escapes")
+def test_inspect_prose_shows_terminal_escapes_as_text(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["inspect", _ESC_SID]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "branch    main\\x1b[8m" in out
+    assert "hi \\x1b]0;pwned\\x07 there" in out
+    assert '→ Bash: {"command": "printf \\x1b[2J"}' in out
+
+
+@pytest.mark.usefixtures("with_escapes")
+def test_inspect_timeline_prose_shows_terminal_escapes_as_text(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["inspect", _ESC_SID, "--timeline"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "hi \\x1b]0;pwned\\x07 there" in out
+
+
+@pytest.mark.usefixtures("with_escapes")
+def test_inspect_json_keeps_terminal_escapes_raw(capsys: pytest.CaptureFixture[str]) -> None:
+    block = _inspect_json([_ESC_SID, "--max-chars", "0"], capsys)["inspect"]
+    assert block["session"]["git_branch"] == "main\x1b[8m"
+    (message,) = block["messages"]
+    assert message["content"] == "hi \x1b]0;pwned\x07 there"
+    assert message["tool_calls"][0]["input_json"] == '{"command": "printf \x1b[2J"}'

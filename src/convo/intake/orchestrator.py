@@ -16,7 +16,7 @@ from convo.intake.mapper import INSERT_SQL, map_record, map_subagent_meta
 from convo.intake.parser import IntakeParseError, parse_file
 from convo.intake.positions import assign_positions
 from convo.intake.records import AssistantMessage, ToolUseBlock, UnknownRecord, UserMessage
-from convo.intake.signature import compute_file_signature
+from convo.intake.signature import compute_file_signature, stored_ino
 from convo.intake.subagents import (
     ALL_SUBAGENTS_GLOB,
     read_meta,
@@ -176,12 +176,14 @@ def _stat_matches(existing: _Existing, path: Path) -> bool:
     tracked file; rsync's default quick check uses size and mtime alone. A
     row with no recorded ctime or inode never matches. On Windows `st_ctime`
     is the creation time, so there an in-place rewrite that puts the mtime
-    back goes unnoticed.
+    back goes unnoticed. Inode numbers can exceed SQLite's signed 64-bit
+    range (ReFS file ids on Windows run up to 128 bits), so the current one
+    is folded by `stored_ino` the same way the recorded one was.
     """
     if existing.ctime_ns is None or existing.ino is None:
         return False
     stat = path.stat()
-    current = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+    current = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stored_ino(stat.st_ino))
     return current == (existing.size, existing.mtime_ns, existing.ctime_ns, existing.ino)
 
 

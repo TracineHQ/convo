@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import sys
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -412,6 +413,56 @@ def test_fresh_mtime_falls_back_to_the_hash(
     assert _stored_stat(db, path) == (path.stat().st_size, _SETTLED_NS)
     index_tree(db, root)
     assert hashed.call_count == 2
+
+
+class _StatWithInode:
+    """A stat result that reports `ino` as its inode number."""
+
+    def __init__(self, real: os.stat_result, ino: int) -> None:
+        self._real = real
+        self.st_ino = ino
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+
+@pytest.mark.parametrize(
+    "ino",
+    [
+        # A file id CPython reported for a file on a Windows ReFS Dev Drive.
+        pytest.param(887_860_239_011_714_428_829_696, id="refs_file_id"),
+        pytest.param(2**64 + 5, id="past_64_bits"),
+    ],
+)
+def test_inode_past_the_sqlite_integer_range_is_indexed_then_skipped_on_stat(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    ino: int,
+) -> None:
+    # SQLite integers are signed 64-bit; binding a larger inode raised
+    # OverflowError and aborted the whole index run.
+    sid = "99999999-9999-9999-9999-999999999999"
+    root = tmp_path / "projects"
+    path = root / "alpha" / f"{sid}.jsonl"
+    _write_jsonl(path, [_user_record("u1", sid, "hi")])
+    _set_mtime(path)
+    real_stat = pathlib.Path.stat
+
+    def stat_with_inode(self: pathlib.Path, *args: Any, **kwargs: Any) -> object:
+        st = real_stat(self, *args, **kwargs)
+        return _StatWithInode(st, ino) if self == path else st
+
+    monkeypatch.setattr(pathlib.Path, "stat", stat_with_inode)
+
+    first = index_tree(db, root)
+    hashed = mocker.spy(orchestrator, "compute_file_signature")
+    second = index_tree(db, root)
+
+    assert (first.files_indexed, first.files_failed) == (1, 0)
+    assert (second.files_indexed, second.files_skipped_unchanged) == (0, 1)
+    hashed.assert_not_called()
 
 
 def test_small_index_run_checkpoints_only_at_the_end(db: Database, tmp_path: Path) -> None:

@@ -133,7 +133,7 @@ convo snapshots                      # list backup snapshots
 `convo info` looks like this on a fresh DB:
 
 ```
-schema_version   6
+schema_version   9
 db_size          208.0 KiB
 last_indexed_at  2026-10-15T19:19:02.725664+00:00
 

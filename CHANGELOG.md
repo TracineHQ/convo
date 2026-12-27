@@ -93,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **Upgrading from 2.1.1:** take a snapshot first (`convo backup --auto`).
   The first `convo index` or session end after the upgrade migrates the DB
-  from schema 5 to 6, and 2.1.1 refuses a v6 DB (its `restore` included). To
+  from schema 5 to 9, and 2.1.1 refuses a v9 DB (its `restore` included). To
   go back, make sure no convo process is running (including a hook's
   background run), downgrade, then copy the snapshot over `<CONVO_DB>` by
   hand and delete the `-wal` and `-shm` files beside it.

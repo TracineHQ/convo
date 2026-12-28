@@ -35,7 +35,7 @@ Please include:
 
 convo reads Claude Code session JSONLs from `~/.claude/projects/` and persists
 their content to a local SQLite database. Inputs are user-controlled but the
-JSONLs themselves can carry attacker-influenceable text — pasted prompts,
+JSONLs themselves can carry attacker-influenceable text -- pasted prompts,
 fetched web content, MCP tool responses. The intake pipeline is written with
 that in mind:
 
@@ -47,7 +47,7 @@ that in mind:
   `SECONDS_PER_DAY`).
 - The live DB and snapshot files are written `0o600` on POSIX; WAL/SHM
   sidecars are chmodded to match. **On Windows, POSIX mode bits are ignored
-  by the OS** — `os.open(..., 0o600)` and `Path.chmod(0o600)` succeed but
+  by the OS** -- `os.open(..., 0o600)` and `Path.chmod(0o600)` succeed but
   do not restrict access. The DB inherits the parent directory's ACL,
   which is owner-only for the typical `%USERPROFILE%\.claude\` install but
   not guaranteed for shared-user or CI environments. Tightening to

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Upgrading a database from 0.1.0 (schema 1) failed with a foreign key error.
+  Migration 0002 rebuilds `source_files`, but SQLite ignores
+  `PRAGMA foreign_keys = OFF` inside a transaction, so dropping the old table
+  ran into the sessions and messages that point at it. Migrations now run with foreign keys off, check
+  `PRAGMA foreign_key_check` before committing (a violation rolls the
+  migration back and fails), and turn foreign keys back on.
+
 ## [2.2.0] - 2026-12-27
 
 ### Added

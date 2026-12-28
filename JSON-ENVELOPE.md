@@ -98,7 +98,7 @@ apply them (`convo migrate` does).
     "hits": [
       {
         "kind": "message",
-        "id": 101,
+        "id": "101",
         "session_id": "sess-id-prefix",
         "timestamp": "2026-05-10T09:14:33.000Z",
         "excerpt": "The [kafka consumer] lag was 8 s.",
@@ -109,7 +109,7 @@ apply them (`convo migrate` does).
       },
       {
         "kind": "tool_result",
-        "id": 202,
+        "id": "202",
         "session_id": "sess-id-prefix",
         "timestamp": "2026-05-10T09:15:01.000Z",
         "excerpt": "offset [lag]: 0",
@@ -133,7 +133,7 @@ apply them (`convo migrate` does).
 `indices` gives `[start, end]` offsets pointing at the content between each
 pair of brackets.
 
-`hits[].role` is present for `kind="message"` (`"user"` or `"assistant"`).
+`hits[].role` is present for `kind="message"` (`"user"`, `"assistant"` or `"system"`).
 `hits[].tool` is present for `kind="tool_call"`. `hits[].tool_origin` is
 present for `kind="tool_result"`.
 
@@ -422,8 +422,9 @@ log) is unaffected. The shape is the same either way.
 }
 ```
 
-`last_seen` is the `started_at` of the most recent session for that project,
-or `null` if unavailable. `sessions` counts top-level sessions;
+`last_seen` is the latest `ended_at` (or `started_at` when a session has no
+`ended_at`) among that project's sessions, and projects are listed most
+recently active first. It is `null` if unavailable. `sessions` counts top-level sessions;
 `--include-subagents` counts subagent sessions too, which can add projects
 (a subagent's worktree) that no top-level session used.
 
@@ -446,7 +447,7 @@ or `null` if unavailable. `sessions` counts top-level sessions;
 }
 ```
 
-Ordered by `calls` descending. `last_seen` is the timestamp of the most
+Ordered by `last_seen`, most recent use first (items never seen come last). `last_seen` is the timestamp of the most
 recent tool call, or `null` if unavailable.
 
 ---
@@ -491,8 +492,8 @@ only with `--include-sdk`. Subagent sessions (ids shaped
     "snapshot_dir": "/home/user/.claude/convo-backups",
     "entries": [
       {
-        "name": "convo-2026-05-18T120000.000000Z.db",
-        "path": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db",
+        "name": "convo-20260518-120000-000000.db",
+        "path": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db",
         "timestamp_utc": "2026-05-18T12:00:00+00:00",
         "size_bytes": 2097152,
         "age_human": "1h ago"
@@ -513,7 +514,7 @@ name is later than the current time, which means a clock was wrong.
 {
   "schema_version": 2,
   "backup": {
-    "snapshot_path": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db",
+    "snapshot_path": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db",
     "size_bytes": 2097152
   }
 }
@@ -527,7 +528,7 @@ name is later than the current time, which means a clock was wrong.
 {
   "schema_version": 2,
   "restore": {
-    "source": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db"
+    "source": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db"
   }
 }
 ```

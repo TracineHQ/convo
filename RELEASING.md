@@ -79,7 +79,7 @@ The manual checklist below is the operator-local fallback.
 - [ ] The release workflow (`.github/workflows/release.yml`) fires automatically
       on tag push matching `v*`. It builds the sdist + wheel with the same
       pinned build backend as the local build above, runs Trusted
-      Publisher (OIDC) upload to PyPI, and drafts a GitHub Release with the
+      Publisher (OIDC) upload to PyPI, and publishes a GitHub Release with the
       artifacts attached and CHANGELOG notes for `X.Y.Z` populated as the body.
 
 ## 3. Post-tag verification
@@ -100,7 +100,7 @@ The manual checklist below is the operator-local fallback.
   - [ ] `tracine_convo-X.Y.Z-py3-none-any.whl` attached.
   - [ ] `tracine_convo-X.Y.Z.tar.gz` attached.
   - [ ] Body populated from the `## [X.Y.Z]` CHANGELOG section.
-  - [ ] If it landed as draft, click **Publish release**.
+  - [ ] The release is published directly (no draft step); confirm it is not marked draft.
 - [ ] Smoke-install from PyPI in a clean shell:
 
       ```bash

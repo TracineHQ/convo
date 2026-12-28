@@ -56,6 +56,10 @@ _ERR_MIGRATION_REQUIRED = (
 )
 _ERR_MIGRATION_GAP = "Non-contiguous migration versions discovered: {versions}"
 _ERR_MIGRATION_DUP = "Duplicate migration version {version} ({first}, {second})"
+_ERR_MIGRATION_FK = (
+    "Migration {filename} left {count} foreign key violation(s), first in {table}; "
+    "rolled back, DB unchanged"
+)
 _ERR_NOT_OPEN = "Database is not open"
 _ERR_DB_UNREADABLE = "DB at {path} is not a usable SQLite file: {reason}"
 _ERR_DB_BUSY = "DB at {path} is locked by another process; try again when it finishes: {reason}"
@@ -491,6 +495,18 @@ class Database:
                 ),
             )
 
+    def _check_foreign_keys(self, filename: str) -> None:
+        assert self.conn is not None
+        violations = self.conn.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(
+                _ERR_MIGRATION_FK.format(
+                    filename=filename,
+                    count=len(violations),
+                    table=violations[0][0],
+                ),
+            )
+
     def apply_migrations(
         self,
         on_start: Callable[[int, str], None] | None = None,
@@ -511,13 +527,25 @@ class Database:
                 on_start(version, filename)
             started = time.monotonic()
             applied_at = datetime.now(UTC).isoformat()
-            self.conn.executescript("BEGIN EXCLUSIVE;\n" + sql)
-            self.conn.execute(
-                "INSERT INTO schema_migrations(version, filename, applied_at) VALUES (?, ?, ?)",
-                (int(version), filename, applied_at),
-            )
-            self.conn.execute(f"PRAGMA user_version = {int(version)}")
-            self.conn.execute("COMMIT")
+            # SQLite ignores PRAGMA foreign_keys inside a transaction, so it has to
+            # go off before BEGIN: a table rebuild (DROP TABLE) would otherwise
+            # cascade-delete child rows.
+            self.conn.executescript("PRAGMA foreign_keys = OFF;")
+            try:
+                self.conn.executescript("BEGIN EXCLUSIVE;\n" + sql)
+                self.conn.execute(
+                    "INSERT INTO schema_migrations(version, filename, applied_at) VALUES (?, ?, ?)",
+                    (int(version), filename, applied_at),
+                )
+                self.conn.execute(f"PRAGMA user_version = {int(version)}")
+                self._check_foreign_keys(filename)
+                self.conn.execute("COMMIT")
+            except BaseException:
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
+                raise
+            finally:
+                self.conn.executescript("PRAGMA foreign_keys = ON;")
             duration_ms = int((time.monotonic() - started) * 1000)
             applied.append(AppliedMigration(version, filename, duration_ms))
         return applied

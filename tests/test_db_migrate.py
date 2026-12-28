@@ -8,9 +8,11 @@ from pathlib import Path
 
 import pytest
 
+import convo.db as convo_db
 from convo.db import Database, _discover_migrations
 from convo.intake.positions import assign_positions
 from convo.read.inspect import _MSG_SELECT
+from tests._seed import build_db_at_version, seed_raw_session
 
 _BASE_TABLES = {
     "messages",
@@ -381,3 +383,52 @@ def test_upgrade_v5_to_v6_backfills_positions_without_touching_messages(db_path:
         assert db.conn.execute(fts).fetchone()[0] == len(rows)
         db.conn.execute("DELETE FROM sessions WHERE id = 's2'")
         assert db.conn.execute("SELECT count(*) FROM message_positions").fetchone()[0] == 6
+
+
+def test_upgrade_from_schema_1_keeps_indexed_rows(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    raw = build_db_at_version(path, 1)
+    seed_raw_session(raw, sid="keep", messages=4)
+    raw.close()
+
+    db = Database(path, migrate=False).open()
+    try:
+        assert db.conn is not None
+        assert db.schema_version() == 1
+        db.migrate()
+        assert db.schema_version() == len(_discover_migrations())
+        counts = {
+            table: db.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+            for table in ("source_files", "sessions", "messages", "tool_calls", "tool_results")
+        }
+        assert counts == {
+            "source_files": 1,
+            "sessions": 1,
+            "messages": 4,
+            "tool_calls": 2,
+            "tool_results": 2,
+        }
+        assert db.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        db.close()
+
+
+def test_migration_leaving_fk_violation_is_rolled_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "old.db"
+    build_db_at_version(path, 1).close()
+    bad = "INSERT INTO sessions(id, source_file_id) VALUES ('orphan', 999);"
+    monkeypatch.setattr(convo_db, "_discover_migrations", lambda: [(2, "0002_bad.sql", bad)])
+
+    db = Database(path, migrate=False).open()
+    try:
+        assert db.conn is not None
+        with pytest.raises(RuntimeError, match="foreign key violation"):
+            db.apply_migrations()
+        assert db.schema_version() == 1
+        assert db.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        assert db.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        db.close()

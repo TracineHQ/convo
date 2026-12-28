@@ -196,7 +196,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
 - `convo index-guard [--path PATH] [--full] [--json]` -- index
   [guard](https://github.com/TracineHQ/guard)'s decision log for
   `convo stats hooks`. Path: `--path`, then `$GUARD_DECISIONS_PATH`, then
-  `~/.claude/guard-decisions.jsonl`. Skips an unchanged log.
+  `~/.claude/guard-decisions.jsonl`; if the file there is a one-line
+  `{"redirect": "..."}` pointer, it follows it once. Skips an unchanged log.
 - `convo info [--json]` -- schema version, row counts per table, last index
   time, top 5 projects by session count, snapshot directory size.
 - `convo search "<query>" [--since SPAN] [--project P] [--session ID]
@@ -217,7 +218,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
     listed fields:
     `session`, `ts`, `when`, `project`, `kind`, `excerpt`, `command`,
     `content`, `output`, `tool`, `position`.
-  - Each hit reports its message `position`; pass it to
+  - Each hit reports its message `position` (`null` for a tool call or
+    result whose message is stored under another session); pass it to
     `convo inspect <session> --from-message P --to-message P --max-chars 0`
     for the full text.
 - `convo inspect <session-id> | --latest [--json] [--full] [--timeline]
@@ -228,7 +230,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   lifts the 50-message cap. `--from-message`/`--to-message` select a 1-indexed
   inclusive range. `--max-chars` sets the per-message content and tool-call
   input limit (defaults 200 and 80, or 80 with `--timeline`); `--max-chars 0`
-  shows full text.
+  shows full text. With `--json`, tool input is not clipped unless
+  `--max-chars` is given.
 - `convo snapshots [--json]` -- list snapshot files with `name | size | age`
   columns, newest first.
 - `convo backup <dest>` -- snapshot the database to an explicit path (`VACUUM INTO`)
@@ -324,6 +327,10 @@ sibling of the resolved DB; override with `CONVO_BACKUP_DIR=...`.
   `just snapshots-clean` from a contributor checkout.
 - `convo restore <src>` -- atomically replace the live DB with a copy of
   `<src>`. The snapshot file is preserved.
+
+Intake drops `attachment`, `queue-operation`, `system`, `last-prompt` and
+`file-history-snapshot` records; unrecognized record types are counted and
+skipped.
 
 Snapshots use microsecond-precision UTC timestamps so concurrent calls cannot
 collide on filenames. Restore validates the source before touching the live

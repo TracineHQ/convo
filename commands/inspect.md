@@ -1,5 +1,5 @@
 ---
-description: Show a session's full message timeline. Accepts a session-id prefix (8+ chars) or --latest.
+description: Show a session's full message timeline. Accepts a session-id prefix or --latest.
 argument-hint: "<session-id-prefix | --latest>"
 allowed-tools: "Bash(convo inspect *)"
 disable-model-invocation: true
@@ -11,7 +11,7 @@ Wraps `convo inspect`, which emits a v2 envelope when `--json` is
 passed. Parses at `inspect.messages[*]`. See `JSON-ENVELOPE.md` at the
 repo root for the contract.
 
-Print the full message timeline for a session. Pass an 8+ character session-id
+Print the full message timeline for a session. Pass a session-id
 prefix, or `--latest` to inspect the most recently started session.
 
 ```!

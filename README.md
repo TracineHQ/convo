@@ -169,18 +169,20 @@ outnumber your own sessions by orders of magnitude, so `search`, `stats`,
 `summary`, `diff` and `sessions` count only interactive sessions: `cli`, plus
 sessions whose entrypoint is unknown (transcripts from before Claude Code
 wrote it). A subagent goes with its parent: an SDK run's subagent transcripts
-are left out with it. Pass `--include-sdk` to count everything. `inspect` and
+are left out with it. Pass `--include-sdk` to count everything. `projects` and
+`tools` have no such flag and always count SDK runs. `inspect` and
 `sessions` show each session's entrypoint, and `search --session ID` searches
 the named session whatever it is. On a DB older than schema 7, nothing is
 filtered and the read commands say so on stderr until you run `convo migrate`.
 
 - `convo index [--full] [--projects-dir PATH] [--session ID] [--dry-run]
-  [--json]` -- walk `~/.claude/projects/<slug>/*.jsonl` and each session's
+  [--no-wait] [--no-migrate] [--json]` -- walk `~/.claude/projects/<slug>/*.jsonl` and each session's
   subagent transcripts, most recently modified first, and populate the
   database. Idempotent: skips a file whose size, modification time, change
   time and inode match the last run without reading it, and otherwise one
   whose sha256 hasn't changed. `--full` re-indexes everything; `--session`
-  indexes one session's transcript and its subagents'. Applies pending
+  indexes one session's transcript and its subagents' (it takes a full
+  session id, not a prefix). Applies pending
   migrations, and waits for any other convo writer to finish (`--no-wait`
   exits instead; `--no-migrate` refuses to migrate). `--dry-run` does
   neither.
@@ -188,7 +190,9 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   now. Read commands never migrate; `convo index` and the hook's background
   run do, so use this to migrate on your own schedule or when a read command
   asks for it. `convo info` shows how many are pending. `--backup` snapshots
-  the DB to the snapshot directory first, if anything is pending; since the
+  the DB to the snapshot directory first, if anything is pending and the DB
+  has indexed rows (an empty DB is skipped, `backup_status: "empty_db"` in
+  JSON); since the
   hook's background run usually migrates first, take a `convo backup --auto`
   with your current CLI before upgrading if you want a way back. A migration
   can take minutes on a large DB; reads keep working meanwhile. Run
@@ -212,10 +216,12 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   - `--limit` defaults to 10. JSON `total` counts every match, before the
     limit.
   - `--excerpt-chars` sets the excerpt width, up to the FTS5 snippet maximum
-    of about 64 characters (the default).
+    of 64 (the default). The value goes to FTS5 as a token count, so `0`
+    behaves like `1`.
   - `--fields` (prose output) prints one tab-separated line per hit with the
     listed fields:
-    `session`, `ts`, `when`, `project`, `kind`, `excerpt`, `command`,
+    `session` (first 8 characters of the id), `ts`, `when` (`ts` and `when`
+    are the same value), `project`, `kind`, `excerpt`, `command`,
     `content`, `output`, `tool`, `position`.
   - Each hit reports its message `position`; pass it to
     `convo inspect <session> --from-message P --to-message P --max-chars 0`
@@ -228,13 +234,16 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   lifts the 50-message cap. `--from-message`/`--to-message` select a 1-indexed
   inclusive range. `--max-chars` sets the per-message content and tool-call
   input limit (defaults 200 and 80, or 80 with `--timeline`); `--max-chars 0`
-  shows full text.
+  shows full text. With `--json`, tool-call input is not clipped unless you
+  pass `--max-chars`.
 - `convo snapshots [--json]` -- list snapshot files with `name | size | age`
   columns, newest first.
-- `convo backup <dest>` -- snapshot the database to an explicit path (`VACUUM INTO`)
-- `convo backup --auto` -- timestamped snapshot to the snapshot directory
-- `convo restore <src>` -- atomic-swap restore from a snapshot file (snapshot is preserved)
-- `convo restore --latest` -- shorthand for restoring the newest snapshot in
+- `convo backup <dest> [--json]` -- snapshot the database to an explicit path
+  (`VACUUM INTO`). Refuses an empty DB and a `<dest>` that already exists.
+- `convo backup --auto [--json]` -- timestamped snapshot to the snapshot
+  directory. Refuses an empty DB.
+- `convo restore <src> [--json]` -- atomic-swap restore from a snapshot file (snapshot is preserved)
+- `convo restore --latest [--json]` -- shorthand for restoring the newest snapshot in
   `$CONVO_BACKUP_DIR`.
 - `convo stats <family> [--since SPAN] [--project P] [--include-sdk]
   [--include-subagents] [--json]` -- analytics families: `tools`, `commands`,
@@ -252,7 +261,8 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   counts and last-seen timestamps.
 - `convo sessions [--since SPAN] [--project P] [--limit N] [--include-sdk]
   [--include-subagents] [--format prose|json]` -- list recent sessions with
-  project, message count, entrypoint, and timestamps, newest first and any
+  project, message count, entrypoint, and timestamps (`--limit` defaults to
+  20), newest first and any
   dated more than five minutes ahead last.
 - `convo tag-sdk [--project P] [--max-messages N] [--min-shared N]
   [--prefix-chars N] [--dry-run] [--json]` -- fill in entrypoints the index
@@ -266,8 +276,14 @@ filtered and the read commands say so on stderr until you run `convo migrate`.
   session in the project starts the same way, and the prompt is not a
   slash-command wrapper. Rows are never deleted, and `--include-sdk` still
   shows tagged sessions. `--dry-run` prints the counts, the matched templates
-  and sample session ids; without it, a snapshot is written first (as
-  `convo backup --auto`), so `convo restore --latest` undoes the tagging.
+  and sample session ids; without it, when there is something to tag, a
+  snapshot is written first (as `convo backup --auto`), so
+  `convo restore --latest` undoes the tagging. With nothing to tag it writes
+  no snapshot and reports `nothing_to_tag`.
+- `convo hook {session-end,pre-compact} [--json]` -- the entry point the
+  plugin's hooks call; reads the hook's JSON on stdin. See
+  [What you get when you install the plugin](#what-you-get-when-you-install-the-plugin).
+  You won't normally run it by hand.
 
 `search`, `projects`, `tools` and `sessions` also accept `--json` as an alias
 for `--format json`.
@@ -317,7 +333,7 @@ The convo database lives at `~/.claude/convo.db` by default. Override with
 or want to keep multiple databases. Snapshots default to a `convo-backups/`
 sibling of the resolved DB; override with `CONVO_BACKUP_DIR=...`.
 
-- `convo backup <dest>` -- write a `VACUUM INTO` snapshot to `<dest>`.
+- `convo backup <dest>` -- write a `VACUUM INTO` snapshot to `<dest>`. Refuses an empty DB or an existing `<dest>`.
 - `convo backup --auto` -- write a timestamped snapshot to
   `<CONVO_DB parent>/convo-backups/`. Snapshots are append-only; manage
   history yourself (e.g. `find ... -mtime +30 -delete`) or run

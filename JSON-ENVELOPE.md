@@ -48,7 +48,7 @@ shape.
 {
   "schema_version": 2,
   "info": {
-    "db_schema_version": 6,
+    "db_schema_version": 9,
     "pending_migrations": 0,
     "row_counts": {
       "source_files": 12,
@@ -491,8 +491,8 @@ only with `--include-sdk`. Subagent sessions (ids shaped
     "snapshot_dir": "/home/user/.claude/convo-backups",
     "entries": [
       {
-        "name": "convo-2026-05-18T120000.000000Z.db",
-        "path": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db",
+        "name": "convo-20260518-120000-000000.db",
+        "path": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db",
         "timestamp_utc": "2026-05-18T12:00:00+00:00",
         "size_bytes": 2097152,
         "age_human": "1h ago"
@@ -513,7 +513,7 @@ name is later than the current time, which means a clock was wrong.
 {
   "schema_version": 2,
   "backup": {
-    "snapshot_path": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db",
+    "snapshot_path": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db",
     "size_bytes": 2097152
   }
 }
@@ -527,7 +527,7 @@ name is later than the current time, which means a clock was wrong.
 {
   "schema_version": 2,
   "restore": {
-    "source": "/home/user/.claude/convo-backups/convo-2026-05-18T120000.000000Z.db"
+    "source": "/home/user/.claude/convo-backups/convo-20260518-120000-000000.db"
   }
 }
 ```
@@ -744,10 +744,3 @@ hint.
 A read command on a DB older than it can query (schema 3 or earlier), or
 `convo index --no-migrate` on a DB with pending migrations, returns an error
 envelope whose message includes `Run: convo migrate`.
-
----
-
-## Reference
-
-Spec that drove the v2 redesign:
-`docs/superpowers/specs/2026-05-18-search-ax-design.md` (local, gitignored)

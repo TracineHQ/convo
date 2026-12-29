@@ -1,6 +1,6 @@
 ---
 description: Activity dashboard for the last 7 days (tools, commands, sessions, files, model).
-argument-hint: "[--since SPAN] [--include-sdk] [--include-subagents]"
+argument-hint: "[--since SPAN] [--project <prefix>] [--include-sdk] [--include-subagents]"
 allowed-tools: "Bash(convo summary *)"
 disable-model-invocation: true
 ---

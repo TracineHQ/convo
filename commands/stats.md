@@ -1,6 +1,6 @@
 ---
 description: Tool-call frequency and error rates from indexed history.
-argument-hint: "[--since SPAN] [--project <prefix>] [--include-sdk]"
+argument-hint: "[--since SPAN] [--project <prefix>] [--include-sdk] [--include-subagents] [--json]"
 allowed-tools: "Bash(convo stats *)"
 disable-model-invocation: true
 ---
